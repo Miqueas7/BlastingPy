@@ -24,6 +24,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -169,6 +170,12 @@ inline double contour_spacing_max_m(double hole_diameter_mm, double ucs_mpa, dou
  * - Contorno: frente al punto medio de cada par de buffer, en los extremos del buffer y en cada esquina saliente de la
  *   cadena que gira >= 45° (en la sección rectangular, las dos del techo); las proyecciones repetidas se juntan. rd = la
  *   mitad de la mayor distancia en línea recta a sus vecinos (ordenados sobre la cadena).
+ * - Arranque: cuadrángulo i de lado a_i (estrictamente creciente), girado i·45°, rd = a_i/√2; alivio en el centro con
+ *   rd = 0 y sin carga. Un taladro fuera del polígono lanza.
+ * - Ayudas: red triangular de lado √3·Rd desde el centro del arranque (sin arranque, el centroide); se queda el punto
+ *   dentro del polígono, a >= Rd de la cadena, fuera de los círculos de buffer, contorno y arrastres y fuera del último
+ *   cuadrado. Relleno: en el punto sin cubrir más lejano de todo taladro, empujado sobre la normal a Rd de la cadena si
+ *   está más cerca, hasta fill_cap. Un punto que ninguna ayuda válida cubre (rincón de una hornacina) queda sin cubrir.
  * Todo se calcula relativo a la esquina izquierda del piso para no perder precisión con UTM.
  */
 enum class Shape { Arched, Rectangular };
@@ -185,9 +192,17 @@ struct Coverage {
     double fraction, uncovered_m2;
     std::vector<pattern::Point> uncovered;
 };
+// Arranque: cuadrángulo i = cuadrado de lado squares_m[i] centrado en center, girado i·45° (el 0, paralelo a los ejes).
+struct Cut {
+    pattern::Point center;
+    double relief_diameter_mm;
+    std::vector<double> squares_m;
+};
 struct LayoutParams {
     double buffer_rd_m, buffer_spacing_m, lifter_rd_m, lifter_spacing_m, stoping_rd_m;
-    double contour_spacing_m = validation::unset;  // el arranque se agrega en la tarea 5
+    double contour_spacing_m = validation::unset;
+    std::optional<Cut> cut;
+    int fill_cap = 100;  // tope de ayudas de relleno
 };
 struct FaceLayout {
     std::vector<FaceHole> holes;
@@ -494,8 +509,9 @@ inline Coverage coverage(const std::vector<pattern::Point>& outline, const std::
     return out;
 }
 
-/// Buffer, contorno y arrastres (la tarea 5 agrega arranque y ayudas). Ids por zona y, dentro de cada una, por
-/// ángulo antihorario desde +x alrededor del centroide (los arrastres, de izquierda a derecha).
+/// Alivio, arranque, ayudas (red y relleno), buffer, contorno y arrastres. Ids por zona y, dentro de cada una, por
+/// ángulo antihorario desde +x alrededor del centroide (el arranque, por cuadrángulo y ángulo alrededor de su centro;
+/// los arrastres, de izquierda a derecha).
 inline FaceLayout layout(const std::vector<pattern::Point>& outline, const LayoutParams& p) {
     using pattern::Point;
     validation::require_positive(p.buffer_rd_m, "buffer_rd_m");
@@ -508,6 +524,18 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
                         "must not exceed 2 * buffer_rd_m (the damage circles would not touch)", p.buffer_spacing_m);
     validation::require(p.lifter_spacing_m <= 2 * p.lifter_rd_m, "lifter_spacing_m",
                         "must not exceed 2 * lifter_rd_m (the damage circles would not touch)", p.lifter_spacing_m);
+    validation::require(p.fill_cap >= 0, "fill_cap", "must not be negative", p.fill_cap);
+    if (p.cut) {
+        validation::require_finite(p.cut->center.x, "cut center x");
+        validation::require_finite(p.cut->center.y, "cut center y");
+        validation::require_positive(p.cut->relief_diameter_mm, "relief_diameter_mm");
+        const auto& sq = p.cut->squares_m;
+        validation::require(!sq.empty(), "squares_m", "must have at least one square", 0);
+        for (std::size_t i = 0; i < sq.size(); ++i) {
+            validation::require_positive(sq[i], "squares_m");
+            if (i > 0) validation::require(sq[i] > sq[i - 1], "squares_m", "must be strictly increasing", sq[i]);
+        }
+    }
 
     const auto poly = detail::normalized(outline);
     const std::size_t n = poly.size();
@@ -547,6 +575,8 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
         Zone zone;
         Point q;
         double rd, key, gap;  // key: orden en la zona; gap: mayor distancia a un vecino (contorno)
+        int square = -1;
+        bool fill = false;
     };
     double a2 = 0, cx = 0, cy = 0;
     for (std::size_t i = 0; i < n; ++i) {
@@ -603,13 +633,99 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
         out.push_back({Zone::Lifter, {x, 0}, p.lifter_rd_m, x, 0});
     }
 
+    // Arranque: alivio en el centro; esquinas del cuadrángulo i a a_i/√2 del centro, a 45°·(i + 1) + k·90°.
+    constexpr double pi = std::numbers::pi;
+    Point cc{cx, cy};  // origen de la red: centro del arranque o, sin arranque, el centroide
+    if (p.cut) {
+        const auto& sq = p.cut->squares_m;
+        cc = {p.cut->center.x - o.x, p.cut->center.y - o.y};
+        out.push_back({Zone::Relief, cc, 0, 0, 0});
+        for (std::size_t i = 0; i < sq.size(); ++i)
+            for (int k = 0; k < 4; ++k) {
+                const double a = std::fmod(pi / 4 * double(i + 1) + pi / 2 * k, 2 * pi), r = sq[i] / std::sqrt(2.0);
+                const Point q{cc.x + r * std::cos(a), cc.y + r * std::sin(a)};
+                if (!detail::inside(local, q.x, q.y))
+                    validation::detail::fail("cut",
+                                             "is outside the outline: the cut square " + std::to_string(i) +
+                                                 " does not fit in the section (squares_m[" + std::to_string(i) +
+                                                 "] in m)",
+                                             sq[i]);
+                out.push_back({Zone::Cut, q, r, 8.0 * double(i) + a, 0, static_cast<int>(i)});
+            }
+    }
+
+    // Ayudas: red triangular de lado √3·Rd (filas cada 1,5·Rd, las impares corridas medio lado) desde cc.
+    const double rs = p.stoping_rd_m, side = std::sqrt(3.0) * rs, row = 1.5 * rs;
+    const auto chain_dist = [&](Point q) { return dist(q, detail::nearest(ch, q).first); };
+    const auto in_last_square = [&](Point q) {
+        if (!p.cut) return false;
+        const double t = -pi / 4 * double(p.cut->squares_m.size() - 1), dx = q.x - cc.x, dy = q.y - cc.y;
+        const double u = dx * std::cos(t) - dy * std::sin(t), v = dx * std::sin(t) + dy * std::cos(t);
+        return std::max(std::fabs(u), std::fabs(v)) < p.cut->squares_m.back() / 2;
+    };
+    const auto in_other_circle = [&](Point q) {
+        return std::any_of(out.begin(), out.end(), [&](const Local& l) {
+            return (l.zone == Zone::Buffer || l.zone == Zone::Contour || l.zone == Zone::Lifter) &&
+                   dist(q, l.q) < l.rd;
+        });
+    };
+    double lx0 = INFINITY, ly0 = INFINITY, lx1 = -INFINITY, ly1 = -INFINITY;
+    for (const auto& q : local)
+        lx0 = std::min(lx0, q.x), ly0 = std::min(ly0, q.y), lx1 = std::max(lx1, q.x), ly1 = std::max(ly1, q.y);
+    std::vector<Local> grid;
+    for (auto j = static_cast<long>(std::floor((ly0 - cc.y) / row)); j <= std::ceil((ly1 - cc.y) / row); ++j) {
+        const double shift = j % 2 != 0 ? side / 2 : 0.0, y = cc.y + row * double(j);
+        for (auto i = static_cast<long>(std::floor((lx0 - cc.x - shift) / side));
+             i <= std::ceil((lx1 - cc.x - shift) / side); ++i) {
+            const Point q{cc.x + shift + side * double(i), y};
+            if (detail::inside(local, q.x, q.y) && chain_dist(q) >= rs && !in_other_circle(q) && !in_last_square(q))
+                grid.push_back({Zone::Stoping, q, rs, angle(q), 0});
+        }
+    }
+    out.insert(out.end(), grid.begin(), grid.end());
+
+    // Relleno: mientras quede algo sin cubrir, una ayuda en el punto sin cubrir más lejano de todo taladro; si está a
+    // menos de Rd de la cadena, sobre la normal a la cadena que pasa por él, a Rd de ella (su círculo lo sigue cubriendo).
+    std::vector<FaceHole> local_holes;
+    for (const auto& l : out) local_holes.push_back({0, l.zone, -1, l.q.x, l.q.y, l.rd, true, false});
+    auto open = coverage(local, local_holes).uncovered;
+    std::vector<double> far(open.size(), INFINITY);  // distancia al taladro más cercano, se actualiza por taladro
+    for (std::size_t k = 0; k < open.size(); ++k)
+        for (const auto& l : out) far[k] = std::min(far[k], dist(open[k], l.q));
+    for (int added = 0; !open.empty() && added < p.fill_cap;) {
+        const auto target = std::max_element(far.begin(), far.end()) - far.begin();
+        Point q = open[target];
+        // En una cadena no convexa (hornacina), alejarse de un lado puede acercar al otro: se repite el empuje.
+        for (int it = 0; it < 8; ++it) {
+            const Point m = detail::nearest(ch, q).first;
+            const double dq = dist(q, m);
+            if (dq >= rs) break;
+            const Point dir = dq > 1e-12 * scale ? Point{q.x - m.x, q.y - m.y} : Point{cx - m.x, cy - m.y};
+            const double l = std::hypot(dir.x, dir.y);
+            q = {m.x + rs * dir.x / l, m.y + rs * dir.y / l};
+        }
+        // Si ningún lugar válido cubre el punto, queda sin cubrir (lo muestra la cobertura) y no se rompe la regla.
+        const bool ok = detail::inside(local, q.x, q.y) && chain_dist(q) >= rs - 1e-12 * scale &&
+                        dist(q, open[target]) <= rs;
+        if (ok) out.push_back({Zone::Stoping, q, rs, angle(q), 0, -1, true}), ++added;
+        std::size_t w = 0;
+        for (std::size_t k = 0; k < open.size(); ++k) {
+            const double d = dist(open[k], q);
+            if (static_cast<std::ptrdiff_t>(k) != target && (!ok || d > rs))
+                open[w] = open[k], far[w++] = ok ? std::min(far[k], d) : far[k];
+        }
+        open.resize(w), far.resize(w);
+    }
+    const bool cap_hit = !open.empty();
+
     std::stable_sort(out.begin(), out.end(), [](const Local& a, const Local& b) {
         return a.zone != b.zone ? a.zone < b.zone : a.key < b.key;
     });
-    FaceLayout lay{{}, polygon_area_m2(poly), 0, 0, {}, false, {}};
+    FaceLayout lay{{}, polygon_area_m2(poly), 0, 0, {}, cap_hit, {}};
     for (std::size_t i = 0; i < out.size(); ++i) {
         const int id = static_cast<int>(i) + 1;
-        lay.holes.push_back({id, out[i].zone, -1, o.x + out[i].q.x, o.y + out[i].q.y, out[i].rd, true, false});
+        lay.holes.push_back({id, out[i].zone, out[i].square, o.x + out[i].q.x, o.y + out[i].q.y, out[i].rd,
+                             out[i].zone != Zone::Relief, out[i].fill});
         if (out[i].zone == Zone::Contour && !std::isnan(p.contour_spacing_m) && out[i].gap > p.contour_spacing_m)
             lay.contour_over_ids.push_back(id);
     }

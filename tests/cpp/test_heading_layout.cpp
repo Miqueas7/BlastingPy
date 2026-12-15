@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <iostream>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -308,6 +309,116 @@ TEST(HeadingLayout, NonConvexStillCovered) {
         // Longitud de la curva ~ 2·(4 − rd − 0,7) + (5 − 2·rd) más la hornacina: >= L/S taladros.
         EXPECT_GE(double(buffer.size()), (2 * (4 - rd - 0.7) + 5 - 2 * rd) / p.buffer_spacing_m) << rd;
         for (const auto& h : of_zone(lay, Zone::Contour)) EXPECT_LT(h.rd_m, 1.0) << rd << " " << h.id;
+        for (const auto& h : of_zone(lay, Zone::Stoping)) EXPECT_GE(chain_distance(poly, h.x, h.y), 0.5 - 1e-9) << rd;
+        EXPECT_GE(lay.coverage, 0.999) << rd;
+        EXPECT_FALSE(lay.fill_cap_hit) << rd;
         expect_separated(lay);
     }
+}
+
+namespace {
+// Galería del artículo con arranque: buffer 0,5 / 0,7; arrastres 0,7 / 1,0; ayudas 0,5; arranque en (0; 1,4).
+hd::LayoutParams paper_with_cut() {
+    hd::LayoutParams p{0.5, 0.7, 0.7, 1.0, 0.5};
+    p.cut = hd::Cut{{0.0, 1.4}, 102.0, {0.3, 0.55, 0.9, 1.4}};
+    return p;
+}
+}  // namespace
+
+TEST(HeadingLayout, CutGeometry) {
+    const auto p = paper_with_cut();
+    const auto lay = hd::layout(hd::section(4.5, 4.0, 2.25, hd::Shape::Arched), p);
+    const auto cut = of_zone(lay, Zone::Cut);
+    ASSERT_EQ(cut.size(), 16u);
+    for (const auto& h : cut) {
+        ASSERT_GE(h.square, 0);
+        ASSERT_LT(h.square, 4);
+        const double a = p.cut->squares_m[h.square];
+        EXPECT_NEAR(std::hypot(h.x - 0.0, h.y - 1.4), a / std::sqrt(2.0), 1e-9) << h.id;
+        EXPECT_NEAR(h.rd_m, a / std::sqrt(2.0), 1e-12);
+        EXPECT_TRUE(h.charged);
+        // Cuadrado 0 con lados paralelos a los ejes (esquinas a 45° + k·90°); cada uno girado 45° más.
+        const double ang = std::atan2(h.y - 1.4, h.x) - std::numbers::pi / 4 * (1 + h.square);
+        EXPECT_NEAR(std::remainder(ang, std::numbers::pi / 2), 0.0, 1e-9) << h.id;
+    }
+    for (int i = 0; i < 4; ++i)
+        EXPECT_EQ(std::count_if(cut.begin(), cut.end(), [&](const auto& h) { return h.square == i; }), 4) << i;
+    const auto relief = of_zone(lay, Zone::Relief);
+    ASSERT_EQ(relief.size(), 1u);
+    EXPECT_NEAR(relief[0].x, 0.0, 1e-12);
+    EXPECT_NEAR(relief[0].y, 1.4, 1e-12);
+    EXPECT_EQ(relief[0].rd_m, 0.0);
+    EXPECT_FALSE(relief[0].charged);
+    EXPECT_EQ(lay.holes.front().zone, Zone::Relief);
+}
+
+TEST(HeadingLayout, SquaresMustGrow) {
+    auto p = paper_with_cut();
+    p.cut->squares_m = {0.5, 0.4};
+    expect_throws_with([&] { hd::layout(hd::section(4.5, 4.0, 2.25, hd::Shape::Arched), p); }, "squares_m");
+}
+
+TEST(HeadingLayout, CutOutsideThrows) {
+    auto p = paper_with_cut();
+    p.cut->center = {-2.25 + 0.2, 1.4};  // a 0,2 m del hastial izquierdo: el cuadrado 1 (a/√2 = 0,39) se sale
+    expect_throws_with([&] { hd::layout(hd::section(4.5, 4.0, 2.25, hd::Shape::Arched), p); },
+                       "the cut square 1 does not fit in the section");
+}
+
+TEST(HeadingLayout, PaperDriftIsFullyCovered) {
+    const auto poly = hd::section(4.5, 4.0, 2.25, hd::Shape::Arched);
+    const auto lay = hd::layout(poly, paper_with_cut());
+    EXPECT_GE(lay.coverage, 0.999);
+    EXPECT_FALSE(lay.fill_cap_hit);
+    const auto c = hd::coverage(poly, lay.holes, 0.02);
+    EXPECT_DOUBLE_EQ(c.fraction, lay.coverage);
+    EXPECT_EQ(c.uncovered.size(), lay.uncovered.size());
+    EXPECT_FALSE(of_zone(lay, Zone::Stoping).empty());
+    for (std::size_t i = 0; i < lay.holes.size(); ++i) EXPECT_EQ(lay.holes[i].id, int(i) + 1);
+    for (std::size_t i = 0; i + 1 < lay.holes.size(); ++i)
+        EXPECT_LE(int(lay.holes[i].zone), int(lay.holes[i + 1].zone));
+    for (const auto& h : lay.holes) EXPECT_TRUE(inside_or_on(poly, h.x, h.y)) << h.id;
+    expect_separated(lay);
+    std::cout << "[ info ] relief " << of_zone(lay, Zone::Relief).size() << " cut " << of_zone(lay, Zone::Cut).size()
+              << " stoping " << of_zone(lay, Zone::Stoping).size() << " (fill "
+              << std::count_if(lay.holes.begin(), lay.holes.end(), [](const auto& h) { return h.fill; }) << ") buffer "
+              << of_zone(lay, Zone::Buffer).size() << " contour " << of_zone(lay, Zone::Contour).size() << " lifter "
+              << of_zone(lay, Zone::Lifter).size() << " coverage " << lay.coverage << "\n";
+}
+
+TEST(HeadingLayout, StopingKeepsAwayFromWalls) {
+    for (auto shape : {hd::Shape::Arched, hd::Shape::Rectangular}) {
+        const auto poly = hd::section(4.5, 4.0, 2.25, shape);
+        const auto p = paper_with_cut();
+        const auto lay = hd::layout(poly, p);
+        const auto stoping = of_zone(lay, Zone::Stoping);
+        ASSERT_FALSE(stoping.empty());
+        for (const auto& h : stoping) {
+            EXPECT_GE(chain_distance(poly, h.x, h.y), p.stoping_rd_m - 1e-9) << h.id << (h.fill ? " fill" : "");
+            EXPECT_DOUBLE_EQ(h.rd_m, p.stoping_rd_m);
+            EXPECT_TRUE(h.charged);
+            EXPECT_EQ(h.square, -1);
+        }
+    }
+}
+
+TEST(HeadingLayout, NoCutStillCovered) {
+    auto p = paper_with_cut();
+    p.cut.reset();
+    const auto lay = hd::layout(hd::section(4.5, 4.0, 2.25, hd::Shape::Arched), p);
+    EXPECT_TRUE(of_zone(lay, Zone::Cut).empty());
+    EXPECT_TRUE(of_zone(lay, Zone::Relief).empty());
+    EXPECT_FALSE(of_zone(lay, Zone::Stoping).empty());
+    EXPECT_GE(lay.coverage, 0.999);
+    EXPECT_FALSE(lay.fill_cap_hit);
+}
+
+TEST(HeadingLayout, FillCapReported) {
+    auto p = paper_with_cut();
+    p.stoping_rd_m = 2.0;
+    p.fill_cap = 0;
+    const auto lay = hd::layout(hd::section(4.5, 4.0, 2.25, hd::Shape::Arched), p);
+    EXPECT_TRUE(lay.fill_cap_hit);
+    EXPECT_LT(lay.coverage, 1.0);
+    EXPECT_TRUE(std::none_of(lay.holes.begin(), lay.holes.end(), [](const auto& h) { return h.fill; }));
 }
