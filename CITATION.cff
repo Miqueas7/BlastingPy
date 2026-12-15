@@ -2,6 +2,7 @@ cff-version: 1.2.0
 message: "If you use BlastingPy in your work, please cite it as below."
 type: software
 title: "BlastingPy: blast vibration, airblast, flyrock and near-field analysis for mining"
+doi: 10.5281/zenodo.25163543
 abstract: >-
   Open-source blasting effects library for mining: event records and per-country damage criteria, site attenuation
   laws, waveform analysis and signature-hole superposition, airblast, flyrock range and clearance, and near-field
@@ -11,6 +12,7 @@ authors:
   - family-names: "Quintanilla Ventura"
     given-names: "Miqueas"
     email: "miqueasq@gmail.com"
+    orcid: "https://orcid.org/0009-0001-8503-3498"
 version: "0.2.1"
 date-released: "2026-11-20"
 license: MIT

@@ -1,5 +1,7 @@
 # BlastingPy
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25163543.svg)](https://doi.org/10.5281/zenodo.25163543)
+
 Librería abierta de Python, con núcleo en C++20, para analizar los efectos de la voladura en minería: vibración del
 terreno, sobrepresión de aire, proyección de rocas y vibración en campo cercano.
 
@@ -420,7 +422,7 @@ Si BlastingPy te sirve en tu trabajo, cítala (los metadatos están en `CITATION
 distribución de código fuente):
 
 > Quintanilla Ventura, M. (2026). *BlastingPy: blast vibration, airblast, flyrock and near-field analysis for mining*
-> (versión 0.2.1) [Software]. https://miqueas.dev/blastingpy
+> (versión 0.2.1) [Software]. https://doi.org/10.5281/zenodo.25163543
 
 Cada resultado registra además el método y la fuente que sigue (`MethodInfo`); cita también esa fuente original.
 

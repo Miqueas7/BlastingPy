@@ -1,5 +1,7 @@
 # BlastingPy
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25163543.svg)](https://doi.org/10.5281/zenodo.25163543)
+
 Open-source Python library, with a C++20 core, to analyze the effects of blasting in mining: ground vibration,
 airblast, flyrock and near-field vibration.
 
@@ -412,7 +414,7 @@ If BlastingPy helps your work, please cite it (the metadata is in `CITATION.cff`
 source distribution):
 
 > Quintanilla Ventura, M. (2026). *BlastingPy: blast vibration, airblast, flyrock and near-field analysis for mining*
-> (version 0.2.1) [Computer software]. https://miqueas.dev/blastingpy
+> (version 0.2.1) [Computer software]. https://doi.org/10.5281/zenodo.25163543
 
 Each result also records the method and source it follows (`MethodInfo`); cite that original source as well.
 
