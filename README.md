@@ -12,10 +12,11 @@ checks the result against a regulatory criterion, stating the edition, table, ma
 **Documentation: <https://miqueas.dev/blastingpy>** (guide, methods, worked examples and API reference, in English
 and Spanish).
 
-**Status:** version 0.2.1. Its six blocks: events table, attenuation law, maximum charge and compliance verdict;
+**Status:** version 0.3.0. Its seven blocks: events table, attenuation law, maximum charge and compliance verdict;
 reading seismograph records (waveform, PPV, vector sum, frequency); airblast; flyrock (published range models, per-hole
 comparison and clearance distance); near-field vibration (Holmberg-Persson, Heelan, whole-blast simulation and its
-Monte Carlo); and the bench pattern (burden by several methods, hole layout, firing sequence, charge per hole and DXF).
+Monte Carlo); and the bench pattern (burden by several methods, hole layout, firing sequence, charge per hole and DXF); and the underground drift face by gas pressure (damage radius, contour
+spacing, layout by zones, delays by rings, charge and DXF).
 
 ## Install
 
