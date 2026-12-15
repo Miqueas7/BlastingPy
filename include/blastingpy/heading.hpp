@@ -154,19 +154,21 @@ inline double contour_spacing_max_m(double hole_diameter_mm, double ucs_mpa, dou
  * Geometría del frente: section(), polygon_area_m2(), coverage(), layout(). Ninguna fuente da un algoritmo; son
  * decisiones de diseño (§4.5-4.6 del diseño del frente subterráneo, 15-dic-2026), no fórmulas:
  * - Polígono normalizado: sin el último punto si repite el primero, sin vértices repetidos ni colineales (un piso
- *   partido en dos tramos es un solo lado) y antihorario. Piso = el lado horizontal (|Δy| <= 1e-9·escala) en la y
+ *   partido en dos tramos es un solo lado) y antihorario. Piso = el lado horizontal (|Δy| <= 1e-6·escala) en la y
  *   mínima; la cadena perimetral va de la esquina derecha del piso, subiendo, hasta la izquierda.
  * - Curva del buffer (paralela hacia adentro a buffer_rd_m de la cadena). Se arma la curva «cruda»: cada lado
  *   desplazado, con el punto de inglete en las esquinas salientes y un arco alrededor del vértice en las entrantes y
  *   en los dos extremos de la cadena. Luego se queda lo que dista >= Rd de TODA la cadena y está a y >= lifter_rd_m;
- *   los bordes de lo que se queda se ubican por bisección. Eso quita los lazos de los polígonos no convexos sin
- *   calcular intersecciones. Los tramos que quedan se encadenan en orden si uno empieza donde termina el anterior;
- *   un tramo suelto (una isla en una hornacina de boca angosta) se descarta y la cobertura lo deja ver.
+ *   los bordes de lo que se queda se ubican por bisección en el parámetro de cada pieza (en los arcos, el ángulo, así
+ *   el cruce es exacto también sobre un arco). Eso quita los lazos de los polígonos no convexos sin
+ *   calcular intersecciones. Los tramos que quedan se encadenan si uno empieza donde termina otro y se
+ *   queda la cadena más larga; un trozo suelto (una isla en una hornacina de boca angosta) se descarta y la cobertura
+ *   lo deja ver.
  *   shortcut: el muestreo es cada Rd/20 en lados y 1e-3 rad en arcos; una franja válida o inválida más corta que eso
  *   se pierde. Bajar el paso si aparecen secciones con detalles menores que Rd/20.
  * - Contorno: frente al punto medio de cada par de buffer, en los extremos del buffer y en cada esquina saliente de la
- *   cadena que gira >= 45° (en la sección rectangular, las dos del techo). rd = la mitad del mayor tramo a sus
- *   vecinos medido sobre la cadena.
+ *   cadena que gira >= 45° (en la sección rectangular, las dos del techo); las proyecciones repetidas se juntan. rd = la
+ *   mitad de la mayor distancia en línea recta a sus vecinos (ordenados sobre la cadena).
  * Todo se calcula relativo a la esquina izquierda del piso para no perder precisión con UTM.
  */
 enum class Shape { Arched, Rectangular };
@@ -327,13 +329,22 @@ inline std::pair<Point, double> nearest(const Polyline& c, Point q) {
 // Curva del buffer (ver el bloque de arriba). chain en el marco local, piso en y = 0.
 inline std::vector<Point> buffer_curve(const std::vector<Point>& chain, double d, double y_min, double scale) {
     const double tol = 1e-11 * scale;
-    std::vector<Point> raw;
+    // Curva cruda continua, por piezas: recta (a → b) o arco de radio d alrededor de c, de a0 girando sweep horario.
+    // Los arcos se evalúan exactos (no por cuerdas): así un cruce que cae sobre un arco se ubica exacto.
+    struct Piece {
+        bool arc;
+        Point a, b, c;
+        double a0, sweep;
+    };
+    std::vector<Piece> raw;
+    Point cur{};
+    const auto line_to = [&](Point q) {
+        raw.push_back({false, cur, q, {}, 0, 0});
+        cur = q;
+    };
     const auto arc = [&](Point c, double a0, double sweep_cw) {
-        const int m = std::max(1, static_cast<int>(std::ceil(sweep_cw / 1e-3)));
-        for (int k = 0; k <= m; ++k) {
-            const double a = a0 - sweep_cw * k / m;
-            raw.push_back({c.x + d * std::cos(a), c.y + d * std::sin(a)});
-        }
+        raw.push_back({true, {}, {}, c, a0, sweep_cw});
+        cur = {c.x + d * std::cos(a0 - sweep_cw), c.y + d * std::sin(a0 - sweep_cw)};
     };
     const std::size_t ne = chain.size() - 1;
     std::vector<Point> t(ne);
@@ -342,6 +353,7 @@ inline std::vector<Point> buffer_curve(const std::vector<Point>& chain, double d
         t[i] = {(chain[i + 1].x - chain[i].x) / l, (chain[i + 1].y - chain[i].y) / l};
     }
     const auto angle_of_normal = [&](std::size_t i) { return std::atan2(t[i].x, -t[i].y); };  // n = (−ty, tx)
+    const auto off = [&](Point b, std::size_t i) { return Point{b.x - d * t[i].y, b.y + d * t[i].x}; };
     arc(chain[0], angle_of_normal(0) + std::numbers::pi / 2, std::numbers::pi / 2);  // de −t a n
     for (std::size_t i = 1; i < ne; ++i) {
         const auto& b = chain[i];
@@ -349,15 +361,22 @@ inline std::vector<Point> buffer_curve(const std::vector<Point>& chain, double d
         const double turn = std::atan2(cr, dt);
         if (turn > 0 && 1 + dt > 0.1) {  // saliente: inglete, a d de las dos rectas
             const double k = d / (1 + dt);
-            raw.push_back({b.x + k * (-t[i - 1].y - t[i].y), b.y + k * (t[i - 1].x + t[i].x)});
+            line_to({b.x + k * (-t[i - 1].y - t[i].y), b.y + k * (t[i - 1].x + t[i].x)});
         } else if (turn > 0) {  // saliente en horquilla: el inglete se iría lejos; esa zona no vale de todos modos
-            raw.push_back({b.x - d * t[i - 1].y, b.y + d * t[i - 1].x});
-            raw.push_back({b.x - d * t[i].y, b.y + d * t[i].x});
-        } else {
-            arc(b, angle_of_normal(i - 1), -turn);  // entrante (o recto): arco de n1 a n2
+            line_to(off(b, i - 1));
+            line_to(off(b, i));
+        } else {  // entrante (o recto): arco de n1 a n2
+            line_to(off(b, i - 1));
+            arc(b, angle_of_normal(i - 1), -turn);
         }
     }
+    line_to(off(chain[ne], ne - 1));
     arc(chain[ne], angle_of_normal(ne - 1), std::numbers::pi / 2);  // de n a t
+    const auto point = [&](const Piece& pc, double u) {
+        if (!pc.arc) return Point{pc.a.x + (pc.b.x - pc.a.x) * u, pc.a.y + (pc.b.y - pc.a.y) * u};
+        const double g = pc.a0 - pc.sweep * u;
+        return Point{pc.c.x + d * std::cos(g), pc.c.y + d * std::sin(g)};
+    };
 
     const auto ok = [&](Point q) {
         if (q.y < y_min - tol) return false;
@@ -367,39 +386,62 @@ inline std::vector<Point> buffer_curve(const std::vector<Point>& chain, double d
                 return false;
         return true;
     };
-    const auto edge = [&](Point good, Point bad) {
-        for (int it = 0; it < 60; ++it) {
-            const Point m{(good.x + bad.x) / 2, (good.y + bad.y) / 2};
-            (ok(m) ? good : bad) = m;
-        }
-        return good;
-    };
     std::vector<std::vector<Point>> runs;
-    Point prev = raw[0];
-    bool prev_ok = ok(prev);
-    if (prev_ok) runs.push_back({prev});
-    const double step = d / 20;
-    for (std::size_t i = 0; i + 1 < raw.size(); ++i) {
-        const auto& a = raw[i];
-        const auto& b = raw[i + 1];
-        const int m = std::max(1, static_cast<int>(std::ceil(std::hypot(b.x - a.x, b.y - a.y) / step)));
+    bool prev_ok = false;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        const auto& pc = raw[i];
+        const double len = pc.arc ? d * pc.sweep : std::hypot(pc.b.x - pc.a.x, pc.b.y - pc.a.y);
+        const int m = std::max(1, static_cast<int>(std::ceil(pc.arc ? pc.sweep / 1e-3 : len / (d / 20))));
+        if (i == 0) {
+            prev_ok = ok(point(pc, 0));
+            if (prev_ok) runs.push_back({point(pc, 0)});
+        }
         for (int j = 1; j <= m; ++j) {
-            const Point q{a.x + (b.x - a.x) * j / m, a.y + (b.y - a.y) * j / m};
+            const double u = double(j) / m;
+            const Point q = point(pc, u);
             const bool q_ok = ok(q);
-            if (q_ok && !prev_ok) runs.push_back({edge(q, prev)});
-            if (!q_ok && prev_ok) runs.back().push_back(edge(prev, q));
+            if (q_ok != prev_ok) {  // borde por bisección en el parámetro de la pieza (en un arco, el ángulo)
+                double good = q_ok ? u : double(j - 1) / m, bad = q_ok ? double(j - 1) / m : u;
+                for (int it = 0; it < 60; ++it) {
+                    const double mid = (good + bad) / 2;
+                    (ok(point(pc, mid)) ? good : bad) = mid;
+                }
+                if (q_ok)
+                    runs.push_back({point(pc, good)});
+                else
+                    runs.back().push_back(point(pc, good));
+            }
             if (q_ok) runs.back().push_back(q);
-            prev = q;
             prev_ok = q_ok;
         }
     }
     if (runs.empty()) return {};
-    // Encadenar: un tramo sigue al anterior si empieza donde aquel termina (el cruce de un lazo quitado).
-    std::vector<Point> curve = runs[0];
-    for (std::size_t r = 1; r < runs.size(); ++r)
-        if (std::hypot(runs[r].front().x - curve.back().x, runs[r].front().y - curve.back().y) <= 1e-6 * scale)
-            curve.insert(curve.end(), runs[r].begin() + 1, runs[r].end());
-    return curve;
+    // Encadenar: un tramo sigue a una cadena si empieza donde ella termina (el cruce de un lazo quitado). Se queda la
+    // principal (la que une los dos extremos bajos, a y = y_min; si ninguna, la más larga); un trozo suelto en una
+    // hornacina se descarta.
+    std::vector<std::vector<Point>> chains;
+    for (auto& r : runs) {
+        const auto joins = [&](const std::vector<Point>& c) {
+            return std::hypot(r.front().x - c.back().x, r.front().y - c.back().y) <= 1e-6 * scale;
+        };
+        const auto it = std::find_if(chains.begin(), chains.end(), joins);
+        if (it == chains.end())
+            chains.push_back(std::move(r));
+        else
+            it->insert(it->end(), r.begin() + 1, r.end());
+    }
+    const auto length = [](const std::vector<Point>& c) {
+        double l = 0;
+        for (std::size_t i = 0; i + 1 < c.size(); ++i) l += std::hypot(c[i + 1].x - c[i].x, c[i + 1].y - c[i].y);
+        return l;
+    };
+    const auto score = [&](const std::vector<Point>& c) {
+        const bool low_ends =
+            std::fabs(c.front().y - y_min) <= 1e-6 * scale && std::fabs(c.back().y - y_min) <= 1e-6 * scale;
+        return std::pair{low_ends, length(c)};
+    };
+    return *std::max_element(chains.begin(), chains.end(),
+                             [&](const auto& a, const auto& b) { return score(a) < score(b); });
 }
 }  // namespace detail
 
@@ -474,7 +516,7 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
         ymin = std::min(ymin, q.y - poly[0].y), ymax = std::max(ymax, q.y - poly[0].y);
         x0 = std::min(x0, q.x - poly[0].x), x1 = std::max(x1, q.x - poly[0].x);
     }
-    const double scale = std::max(x1 - x0, ymax - ymin), tol = 1e-9 * scale;
+    const double scale = std::max(x1 - x0, ymax - ymin), tol = 1e-6 * scale;  // un piso digitalizado a mano pasa
     std::size_t f = n;
     for (std::size_t i = 0; i < n && f == n; ++i) {
         const double ya = poly[i].y - poly[0].y, yb = poly[(i + 1) % n].y - poly[0].y;
@@ -492,8 +534,8 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
     for (std::size_t k = 1; k <= n; ++k) chain.push_back(local[(f + k) % n]);
     chain.front().y = chain.back().y = 0;
     const double floor_w = chain.front().x;
-    if (floor_w < 2 * p.buffer_rd_m)
-        detail::too_small(p.buffer_rd_m, "floor width " + validation::detail::num(floor_w) + " m < 2 * buffer_rd_m");
+    if (floor_w <= 2 * p.buffer_rd_m)
+        detail::too_small(p.buffer_rd_m, "floor width " + validation::detail::num(floor_w) + " m <= 2 * buffer_rd_m");
 
     const auto curve =
         detail::polyline(detail::buffer_curve(chain, p.buffer_rd_m, p.lifter_rd_m, scale), 1e-12 * scale);
@@ -504,7 +546,7 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
     struct Local {
         Zone zone;
         Point q;
-        double rd, key, gap;  // key: orden en la zona; gap: mayor tramo a un vecino (contorno)
+        double rd, key, gap;  // key: orden en la zona; gap: mayor distancia a un vecino (contorno)
     };
     double a2 = 0, cx = 0, cy = 0;
     for (std::size_t i = 0; i < n; ++i) {
@@ -542,10 +584,16 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
             cont.push_back({b, ch.s[i]});
     }
     std::sort(cont.begin(), cont.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
-    for (std::size_t i = 0; i < cont.size(); ++i) {
-        const double g = std::max(i > 0 ? cont[i].second - cont[i - 1].second : 0.0,
-                                  i + 1 < cont.size() ? cont[i + 1].second - cont[i].second : 0.0);
-        out.push_back({Zone::Contour, cont[i].first, g / 2, angle(cont[i].first), g});
+    // Varios puntos medios sobre el arco de una esquina entrante se proyectan al mismo vértice: uno solo.
+    const auto dist = [](Point a, Point b) { return std::hypot(b.x - a.x, b.y - a.y); };
+    std::vector<Point> cq;
+    for (const auto& c : cont)
+        if (cq.empty() || dist(cq.back(), c.first) > 1e-6 * scale) cq.push_back(c.first);
+    // rd y contour_over_ids: espaciamiento real, en línea recta, a los vecinos sobre la cadena (ec. 27).
+    for (std::size_t i = 0; i < cq.size(); ++i) {
+        const double g =
+            std::max(i > 0 ? dist(cq[i - 1], cq[i]) : 0.0, i + 1 < cq.size() ? dist(cq[i], cq[i + 1]) : 0.0);
+        out.push_back({Zone::Contour, cq[i], g / 2, angle(cq[i]), g});
     }
 
     // Arrastres: de esquina a esquina del piso.

@@ -60,6 +60,15 @@ void expect_throws_with(const std::function<void()>& f, const std::string& text)
     }
 }
 
+// Ningún par de taladros de la misma zona en el mismo lugar.
+void expect_separated(const hd::FaceLayout& lay) {
+    for (std::size_t i = 0; i < lay.holes.size(); ++i)
+        for (std::size_t j = i + 1; j < lay.holes.size(); ++j)
+            if (lay.holes[i].zone == lay.holes[j].zone)
+                EXPECT_GT(std::hypot(lay.holes[i].x - lay.holes[j].x, lay.holes[i].y - lay.holes[j].y), 1e-3)
+                    << lay.holes[i].id << " " << lay.holes[j].id;
+}
+
 // Rectángulo de 5 × 4 con una hornacina de 1 × 1 en el hastial derecho, antihoraria.
 std::vector<Point> with_niche() {
     return {{-2.5, 0}, {2.5, 0}, {2.5, 1.5}, {3.5, 1.5}, {3.5, 2.5}, {2.5, 2.5}, {2.5, 4}, {-2.5, 4}};
@@ -143,6 +152,7 @@ TEST(HeadingLayout, BufferAtRdFromPerimeter) {
     EXPECT_NEAR(sorted.back().y, p.lifter_rd_m, 1e-6);
     EXPECT_FALSE(lay.fill_cap_hit);
     expect_rel(lay.area_m2, hd::polygon_area_m2(poly), 1e-12);
+    expect_separated(lay);
 }
 
 TEST(HeadingLayout, ContourOnPerimeterAndLiftersOnFloor) {
@@ -170,7 +180,52 @@ TEST(HeadingLayout, ContourOnPerimeterAndLiftersOnFloor) {
                 EXPECT_TRUE(std::any_of(contour.begin(), contour.end(), [&](const auto& h) {
                     return std::hypot(h.x - cx, h.y - 4.0) < 1e-9;
                 })) << cx;
+        expect_separated(lay);
     }
+}
+
+TEST(HeadingLayout, ContourRdIsHalfTheLargerStraightGap) {
+    for (auto shape : {hd::Shape::Arched, hd::Shape::Rectangular}) {
+        const auto poly = hd::section(4.5, 4.0, 2.25, shape);
+        auto p = paper_params();
+        auto contour = of_zone(hd::layout(poly, p), Zone::Contour);
+        // Orden sobre la cadena: ángulo visto desde (0; 0,5), bajo los extremos del contorno (y = 0,7).
+        std::sort(contour.begin(), contour.end(), [](const auto& a, const auto& b) {
+            return std::atan2(a.y - 0.5, a.x) < std::atan2(b.y - 0.5, b.x);
+        });
+        const auto d = [](const hd::FaceHole& a, const hd::FaceHole& b) { return std::hypot(a.x - b.x, a.y - b.y); };
+        std::vector<double> gaps;
+        for (std::size_t i = 0; i < contour.size(); ++i) {
+            const double g = std::max(i > 0 ? d(contour[i - 1], contour[i]) : 0.0,
+                                      i + 1 < contour.size() ? d(contour[i], contour[i + 1]) : 0.0);
+            EXPECT_NEAR(contour[i].rd_m, g / 2, 1e-9) << contour[i].id;
+            gaps.push_back(g);
+        }
+        if (shape == hd::Shape::Rectangular) {  // esquina del techo a 90°: rd = la mitad del mayor lado recto vecino
+            const auto corner = std::find_if(contour.begin(), contour.end(),
+                                             [](const auto& h) { return std::hypot(h.x - 2.25, h.y - 4.0) < 1e-9; });
+            ASSERT_NE(corner, contour.end());
+            const auto k = corner - contour.begin();
+            EXPECT_NEAR(corner->rd_m, std::max(d(contour[k - 1], *corner), d(*corner, contour[k + 1])) / 2, 1e-12);
+        }
+        // contour_over_ids: los de distancia recta mayor que contour_spacing_m.
+        auto sorted = gaps;
+        std::sort(sorted.begin(), sorted.end());
+        p.contour_spacing_m = (sorted.front() + sorted.back()) / 2;
+        const auto lay = hd::layout(poly, p);
+        std::vector<int> expected;
+        for (const auto& h : of_zone(lay, Zone::Contour))
+            if (2 * h.rd_m > p.contour_spacing_m) expected.push_back(h.id);
+        EXPECT_EQ(lay.contour_over_ids, expected);
+        EXPECT_FALSE(expected.empty());
+    }
+}
+
+TEST(HeadingLayout, NearlyFlatFloorStillWorks) {
+    const double scale = 4.5;
+    const std::vector<Point> poly{{-2.25, 0}, {2.25, 1e-7 * scale}, {2.25, 4}, {-2.25, 4}};  // a mano: 1e-7·escala
+    const auto lay = hd::layout(poly, paper_params());
+    EXPECT_EQ(of_zone(lay, Zone::Lifter).size(), 5u);
 }
 
 TEST(HeadingLayout, IdsByZoneAndAngle) {
@@ -193,6 +248,9 @@ TEST(HeadingLayout, SectionTooSmallThrows) {
     const auto p = paper_params();
     // Piso más angosto que 2·Rd del buffer.
     expect_throws_with([&] { hd::layout(hd::section(0.8, 4.0, NAN, hd::Shape::Rectangular), p); },
+                       "the section is too small for buffer_rd_m");
+    // Piso igual a 2·Rd: la curva se doblaría sobre sí misma.
+    expect_throws_with([&] { hd::layout(hd::section(1.0, 4.0, NAN, hd::Shape::Rectangular), p); },
                        "the section is too small for buffer_rd_m");
     // Techo a 1 m: la curva del buffer (y = 0,5) queda bajo lifter_rd_m = 0,7 y desaparece.
     expect_throws_with([&] { hd::layout(hd::section(4.5, 1.0, NAN, hd::Shape::Rectangular), p); },
@@ -240,7 +298,16 @@ TEST(HeadingLayout, NonConvexStillCovered) {
         ASSERT_GE(buffer.size(), 3u);
         for (const auto& h : buffer) EXPECT_NEAR(chain_distance(poly, h.x, h.y), rd, 1e-6) << rd << " " << h.id;
         for (const auto& h : lay.holes) EXPECT_TRUE(inside_or_on(poly, h.x, h.y)) << rd << " " << h.id;
-        const bool enters = std::any_of(buffer.begin(), buffer.end(), [](const auto& h) { return h.x > 2.5; });
-        EXPECT_EQ(enters, rd < 0.5) << rd;
+        const auto any = [&](auto f) { return std::any_of(buffer.begin(), buffer.end(), f); };
+        EXPECT_EQ(any([](const auto& h) { return h.x > 2.5; }), rd < 0.5) << rd;  // entra en la hornacina o no
+        // La curva entera, no un pedazo: buffer en el techo, en el hastial izquierdo y en los dos extremos bajos.
+        EXPECT_TRUE(any([&](const auto& h) { return std::fabs(h.y - (4 - rd)) < 1e-6; })) << rd;
+        EXPECT_TRUE(any([&](const auto& h) { return std::fabs(h.x - (-2.5 + rd)) < 1e-6 && h.y > 1.5; })) << rd;
+        EXPECT_TRUE(any([](const auto& h) { return h.x < 0 && std::fabs(h.y - 0.7) < 1e-6; })) << rd;
+        EXPECT_TRUE(any([](const auto& h) { return h.x > 0 && std::fabs(h.y - 0.7) < 1e-6; })) << rd;
+        // Longitud de la curva ~ 2·(4 − rd − 0,7) + (5 − 2·rd) más la hornacina: >= L/S taladros.
+        EXPECT_GE(double(buffer.size()), (2 * (4 - rd - 0.7) + 5 - 2 * rd) / p.buffer_spacing_m) << rd;
+        for (const auto& h : of_zone(lay, Zone::Contour)) EXPECT_LT(h.rd_m, 1.0) << rd << " " << h.id;
+        expect_separated(lay);
     }
 }
