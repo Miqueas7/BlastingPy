@@ -113,7 +113,7 @@ def test_contour_needs_a_pressure():
 def test_public_names():
     assert set(heading.__all__) == {"DAMAGE_RADIUS_METHODS", "explosion_pressure", "detonation_pressure",
                                     "wall_pressure", "damage_radius_methods", "contour_spacing", "ZONES", "section", "layout",
-                                    "coverage", "sequence", "charge"}
+                                    "coverage", "sequence", "charge", "to_dxf"}
 
 
 # --- sección, malla y cobertura -------------------------------------------------------------------------------------

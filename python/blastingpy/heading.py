@@ -13,6 +13,7 @@ in m, hole and charge diameters in mm, densities in kg/m3, detonation velocity i
   stoping, buffer, contour, lifters) and the damage-circle coverage of the section. Design decisions, not formulas.
 * :func:`sequence` and :func:`charge`: delay times by ring from the cut outward, and the charge per zone with its wall
   pressure. Also design decisions: the times and charges are the user's, the functions only distribute and add them.
+* :func:`to_dxf`: the face as a DXF (section, holes by zone, tie-in by delay, damage circles).
 """
 
 from __future__ import annotations
@@ -23,14 +24,14 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from . import flyrock
+from . import _dxf, flyrock
 from ._blastingpy_core import _heading as _hd
 
 DAMAGE_RADIUS_METHODS = ("ash", "energy", "pressure")
 ZONES = ("relief", "cut", "stoping", "buffer", "contour", "lifter")
 
 __all__ = ["DAMAGE_RADIUS_METHODS", "explosion_pressure", "detonation_pressure", "wall_pressure",
-           "damage_radius_methods", "contour_spacing", "ZONES", "section", "layout", "coverage", "sequence", "charge"]
+           "damage_radius_methods", "contour_spacing", "ZONES", "section", "layout", "coverage", "sequence", "charge", "to_dxf"]
 
 
 def _error(name: str, detail: str) -> ValueError:
@@ -432,3 +433,57 @@ def charge(holes: pd.DataFrame, *, hole_length_m: float, advance_m: float, charg
     if "delay_s" in out.columns:
         out.attrs["max_charge_per_delay_kg"] = float(out.groupby("delay_s")["charge_kg"].sum().max())
     return out
+
+
+def to_dxf(holes: pd.DataFrame, path, *, outline=None, text_height_m: float = 0.1, damage_circles: bool = False,
+           layer_names: dict | None = None) -> None:
+    """Write the face to a DXF R2010 file, in the same coordinates as ``holes`` (m). Needs ``pip install
+    blastingpy[dxf]``.
+
+    Layers ``SECCION`` (``outline``, default ``holes.attrs["outline"]``, closed), one per zone (``ALIVIO``,
+    ``ARRANQUE``, ``AYUDAS``, ``BUFFER``, ``CONTORNO``, ``ARRASTRES``) with a circle of ``diameter_mm`` per hole,
+    ``TEXTO`` (``"id / t s"``, or only the id without a sequence), ``AMARRE`` (only with ``delay_s``: one open
+    polyline per zone and delay with more than one hole, joining them by angle around ``attrs["cut_center"]``) and
+    ``DANO`` (with ``damage_circles``: a circle of radius ``rd_m`` per hole with rd > 0). ``layer_names`` renames them:
+    keys ``section``, the names in :data:`ZONES`, ``text``, ``tie`` and ``damage``; an unknown key or an invalid DXF
+    layer name raises ValueError.
+    """
+    from .io import _require_ezdxf
+    ezdxf = _require_ezdxf()
+    if not isinstance(holes, pd.DataFrame):
+        raise _error("holes", "must be a pandas DataFrame")
+    _need_frame(holes, "hole_id", "zone", "x_m", "y_m", "diameter_mm")
+    if outline is None:
+        outline = holes.attrs.get("outline")
+        if outline is None:
+            raise _error("outline", "is required: give it or use the DataFrame returned by layout()")
+    if not _number(text_height_m) or text_height_m <= 0:
+        raise _error("text_height_m", f"must be finite and > 0. Received: {text_height_m!r}")
+    defaults = {"section": "SECCION", "relief": "ALIVIO", "cut": "ARRANQUE", "stoping": "AYUDAS", "buffer": "BUFFER",
+                "contour": "CONTORNO", "lifter": "ARRASTRES", "text": "TEXTO", "tie": "AMARRE", "damage": "DANO"}
+    names = _dxf.layer_names(defaults, layer_names)
+    pts = _xy("outline", outline)
+    unknown = sorted(set(holes["zone"]) - set(ZONES))
+    if unknown:
+        raise _error("holes", f"has unknown zones: {unknown}. Zones: {list(ZONES)}")
+    seq = "delay_s" in holes.columns
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": names["section"]})
+    for _, h in holes.iterrows():
+        x, y, r = float(h["x_m"]), float(h["y_m"]), float(h["diameter_mm"]) / 2000.0
+        msp.add_circle((x, y), r, dxfattribs={"layer": names[h["zone"]]})
+        label = f"{int(h['hole_id'])}"
+        if seq and math.isfinite(h["delay_s"]):
+            label += f" / {h['delay_s']:g} s"
+        msp.add_text(label, height=text_height_m, dxfattribs={"layer": names["text"], "insert": (x + r, y)})
+        if damage_circles and h.get("rd_m", 0.0) > 0:
+            msp.add_circle((x, y), float(h["rd_m"]), dxfattribs={"layer": names["damage"]})
+    if seq:
+        c = np.asarray(holes.attrs.get("cut_center", (0.0, 0.0)), dtype=float)
+        for _, g in holes[holes["delay_s"].notna()].groupby(["zone", "delay_s"]):
+            if len(g) > 1:
+                ang = np.arctan2(g["y_m"] - c[1], g["x_m"] - c[0])
+                g = g.iloc[np.lexsort((g["hole_id"].to_numpy(), np.round(ang.to_numpy(), 9)))]
+                msp.add_lwpolyline(list(zip(g["x_m"], g["y_m"])), dxfattribs={"layer": names["tie"]})
+    _dxf.finish(doc, msp, path)
