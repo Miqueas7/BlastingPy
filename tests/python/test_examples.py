@@ -119,3 +119,19 @@ def test_bench_pattern_example(tmp_path, monkeypatch, capsys):
     lines = capsys.readouterr().out.splitlines()
     for start in ("Layout:", "Sequence:", "Charge:", "DXF written", "Simulated PPV"):
         assert any(line.startswith(start) for line in lines), start
+
+
+EXAMPLE_7 = pathlib.Path(__file__).resolve().parents[2] / "examples" / "07-heading-niosh" / "heading_niosh.py"
+
+
+def test_heading_niosh_example(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("ezdxf")
+    monkeypatch.setattr(sys, "argv", [str(EXAMPLE_7), str(tmp_path)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # the paper's drift is covered and uncrushed: no warning at all
+        runpy.run_path(str(EXAMPLE_7), run_name="__main__")
+    assert (tmp_path / "face.dxf").is_file()
+    lines = capsys.readouterr().out.splitlines()
+    for start in ("ANFO:", "Damage radius", "Contour:", "Holes by zone:", "Total", "HJ draws 40 holes", "Sequence:",
+                  "Charge", "DXF written"):
+        assert any(line.startswith(start) for line in lines), start

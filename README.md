@@ -312,6 +312,36 @@ published source. No partial row is added at the back: the outline is the limit 
 metres: a pattern over 1,000,000 holes or rows is refused (usually an outline drawn in mm), and
 `io.read_dxf_outline` warns when the DXF header (`$INSUNITS`) gives other units.
 
+## Underground drift face
+
+`blastingpy.heading` designs a drift face by gas pressure, after Hustrulid & Johnson (2008), NIOSH: explosion, detonation
+and borehole-wall pressures, the damage radius by three methods side by side (Ash, energy, pressure), the contour hole
+spacing, a layout by zones (relief, cut, stoping, buffer, contour, lifters) checked by the coverage of the section by
+damage circles, delays by rings from the cut outward, the charge by zone and a DXF. The DXF needs the extra `dxf`.
+
+```python
+from blastingpy import heading
+
+outline = heading.section(4.5, 4.0, crown_radius_m=2.25)                     # arched drift, m
+cut = {"center": (0.0, 1.4), "relief_diameter_mm": 102.0, "squares_m": [0.3, 0.55, 0.9, 1.4]}
+holes = heading.layout(outline, hole_diameter_mm=45, buffer_rd_m=0.5, buffer_spacing_m=0.7, lifter_rd_m=0.7,
+                       lifter_spacing_m=1.0, stoping_rd_m=0.5, cut=cut)      # one row per hole, coverage in attrs
+holes = heading.sequence(holes, delays_s={"cut": [0.0, 0.5, 1.0, 1.5], "stoping": [2.0, 2.5, 3.0], "buffer": [3.5],
+                                          "contour": [4.0], "lifter": [4.5]})
+anfo = {"charge_length_m": 2.0, "charge_diameter_mm": 45.0, "explosive_density_kg_m3": 820.0, "vod_km_s": 3.9}
+holes = heading.charge(holes, hole_length_m=2.4, advance_m=2.2, charges={z: anfo for z in
+                       ("cut", "stoping", "buffer", "contour", "lifter")})   # your own explosive data
+heading.to_dxf(holes, "face.dxf")                                            # needs blastingpy[dxf]
+```
+
+**Verification.** The pressure and damage-radius formulas and the contour spacing are Primary: they follow Hustrulid &
+Johnson (2008) with the page and equation recorded in each result. The co-volume relation of the wall pressure comes
+from later authors (Hustrulid 2007) and is marked PrimaryLaterAuthors. The layout geometry (the zones, the cut squares,
+the gap fill), the rings and the charge are the library's own design rules, not formulas of the paper: HJ draws 40 holes
+by hand for its 4.5 x 4.0 m drift and this rule gives 59, with the section fully covered. The paper's printed
+alpha_e = 0.56 and Pw = 272 MPa (pp. 9-10) are errata and are not used. Not validated against a blast. A complete
+example is in `examples/07-heading-niosh/` of the source distribution.
+
 ## Conventions
 
 - **Units.** Inside the library everything is SI: m, kg, mm/s, Hz. `read_events(units="imperial")` (or a dict per
@@ -414,7 +444,7 @@ If BlastingPy helps your work, please cite it (the metadata is in `CITATION.cff`
 source distribution):
 
 > Quintanilla Ventura, M. (2026). *BlastingPy: blast vibration, airblast, flyrock and near-field analysis for mining*
-> (version 0.2.1) [Computer software]. https://doi.org/10.5281/zenodo.25163543
+> (version 0.3.0) [Computer software]. https://doi.org/10.5281/zenodo.25163543
 
 Each result also records the method and source it follows (`MethodInfo`); cite that original source as well.
 
