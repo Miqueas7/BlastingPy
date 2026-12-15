@@ -423,3 +423,17 @@ TEST(HeadingLayout, FillCapReported) {
     EXPECT_LT(lay.coverage, 1.0);
     EXPECT_TRUE(std::none_of(lay.holes.begin(), lay.holes.end(), [](const auto& h) { return h.fill; }));
 }
+
+// R12: con un Rd de ayudas chico, los círculos topados del arranque dejan huecos falsos dentro del último cuadrado.
+TEST(HeadingLayout, SmallStopingRdLeavesNoGapInsideLastSquare) {
+    auto p = paper_with_cut();
+    p.stoping_rd_m = 0.3;
+    const auto poly = hd::section(4.5, 4.0, 2.25, hd::Shape::Arched);
+    const auto lay = hd::layout(poly, p);
+    EXPECT_GE(lay.coverage, 0.999);
+    ASSERT_EQ(lay.cut_square.size(), 4u);
+    for (const auto& u : lay.uncovered) EXPECT_FALSE(hd::detail::inside(lay.cut_square, u.x, u.y));
+    const auto c = hd::coverage(poly, lay.holes, 0.02, lay.cut_square);
+    EXPECT_DOUBLE_EQ(c.fraction, lay.coverage);
+    EXPECT_LT(hd::coverage(poly, lay.holes, 0.02).fraction, c.fraction);
+}
