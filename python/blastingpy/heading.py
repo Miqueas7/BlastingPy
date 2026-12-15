@@ -467,6 +467,11 @@ def to_dxf(holes: pd.DataFrame, path, *, outline=None, text_height_m: float = 0.
     if unknown:
         raise _error("holes", f"has unknown zones: {unknown}. Zones: {list(ZONES)}")
     seq = "delay_s" in holes.columns
+    if seq and "cut_center" not in holes.attrs:
+        raise _error("holes", "must be the DataFrame returned by layout(): attrs['cut_center'] is missing")
+    diam = pd.to_numeric(holes["diameter_mm"], errors="coerce")
+    if not (np.isfinite(diam) & (diam > 0)).all():
+        raise _error("diameter_mm", "must be finite and > 0 in every hole of the DataFrame")
     doc = ezdxf.new("R2010")
     msp = doc.modelspace()
     msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": names["section"]})
@@ -480,7 +485,7 @@ def to_dxf(holes: pd.DataFrame, path, *, outline=None, text_height_m: float = 0.
         if damage_circles and h.get("rd_m", 0.0) > 0:
             msp.add_circle((x, y), float(h["rd_m"]), dxfattribs={"layer": names["damage"]})
     if seq:
-        c = np.asarray(holes.attrs.get("cut_center", (0.0, 0.0)), dtype=float)
+        c = np.asarray(holes.attrs["cut_center"], dtype=float)
         for _, g in holes[holes["delay_s"].notna()].groupby(["zone", "delay_s"]):
             if len(g) > 1:
                 ang = np.arctan2(g["y_m"] - c[1], g["x_m"] - c[0])

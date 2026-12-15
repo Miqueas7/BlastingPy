@@ -362,11 +362,16 @@ def test_charge_dense_explosive_one_warning_per_zone(face):
 
 
 def test_sequence_rings_exact_with_ties_by_hole_id():
-    # d = 1 for ids 7, 3, 9, 1 (mirror holes) and 2 for ids 5, 4: ranks by (d, id) are 1, 3, 7, 9, 4, 5
-    pts = {7: (0.6, 0.8), 3: (-0.6, 0.8), 9: (0.6, -0.8), 1: (-0.6, -0.8), 5: (2.0, 0.0), 4: (0.0, 2.0)}
+    # mirror holes around a non-zero centre: the raw distances differ by ~1e-12, only the rounding makes them tie (the nearer pair has the higher ids).
+    # d = 1 for ids 7, 9, 3, 1 and 2 for ids 5, 4: ranks by (d, id) are 1, 3, 7, 9, 4, 5
+    cx, cy = 3.1, 2.3
+    pts = {7: (0.6, 0.8), 9: (-0.6, 0.8), 3: (0.6, -0.8), 1: (-0.6, -0.8), 5: (2.0, 0.0), 4: (0.0, 2.0)}
+    pts = {k: (cx + x, cy + y) for k, (x, y) in pts.items()}  # (3.1, 2.3): the mirror distances differ by ~1e-16
     df = pd.DataFrame({"hole_id": list(pts), "zone": "stoping", "square": -1, "x_m": [p[0] for p in pts.values()],
                        "y_m": [p[1] for p in pts.values()], "charged": True})
-    df.attrs["cut_center"] = np.array([0.0, 0.0])
+    df.attrs["cut_center"] = np.array([cx, cy])
+    raw = np.hypot(df["x_m"] - cx, df["y_m"] - cy)[:4]
+    assert raw.nunique() > 1  # without the rounding the mirror holes would not tie
     h = heading.sequence(df, delays_s={"stoping": [0.1, 0.2]}).set_index("hole_id")
     assert h["ring"].to_dict() == {1: 0, 3: 0, 7: 0, 9: 1, 4: 1, 5: 1}
 
@@ -391,3 +396,17 @@ def test_layout_cut_rejects_bools():
     for bad in ({**CUT, "relief_diameter_mm": True}, {**CUT, "center": (True, 1.0)}, {**CUT, "squares_m": [True, 0.5]}):
         with pytest.raises(ValueError, match="cut"):
             heading.layout(out, cut=bad, **PAPER)
+
+
+def test_to_dxf_needs_cut_center_and_valid_diameters(face, tmp_path):
+    seq = heading.sequence(face, delays_s=DELAYS)
+    bare = seq.copy()
+    bare.attrs = {k: v for k, v in seq.attrs.items() if k != "cut_center"}
+    with pytest.raises(ValueError, match=r"Domain error \[BlastingPy\].*holes.*cut_center"):
+        heading.to_dxf(bare, tmp_path / "a.dxf")
+    for bad in (0.0, -5.0, float("nan"), float("inf")):
+        d = seq.copy()
+        d.attrs = dict(seq.attrs)
+        d.loc[d.index[0], "diameter_mm"] = bad
+        with pytest.raises(ValueError, match=r"Domain error \[BlastingPy\].*diameter_mm"):
+            heading.to_dxf(d, tmp_path / "b.dxf")
