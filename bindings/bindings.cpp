@@ -5,7 +5,9 @@
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
 #include "blastingpy/airblast.hpp"
@@ -534,4 +536,78 @@ NB_MODULE(_blastingpy_core, m) {
            nb::arg("tensile_strength_mpa"), "S = 2 rh (Pw + st) / st (HJ p. 14, eq. 27). m.");
     hd.def("contour_spacing_max_m", &heading::contour_spacing_max_m, nb::arg("hole_diameter_mm"), nb::arg("ucs_mpa"),
            nb::arg("tensile_strength_mpa"), "Eq. 27 with Pw = sc (HJ p. 14, eq. 28). m.");
+
+    // Geometría del frente. Los polígonos entran y salen como listas de pares (x, y); el envoltorio Python arma arrays.
+    using XY = std::pair<double, double>;
+    const auto to_points = [](const std::vector<XY>& v) {
+        std::vector<pattern::Point> out;
+        for (const auto& q : v) out.push_back({q.first, q.second});
+        return out;
+    };
+    const auto to_xy = [](const std::vector<pattern::Point>& v) {
+        std::vector<XY> out;
+        for (const auto& q : v) out.emplace_back(q.x, q.y);
+        return out;
+    };
+    nb::enum_<heading::Zone>(hd, "Zone", "Zone of a face hole.")
+        .value("Relief", heading::Zone::Relief)
+        .value("Cut", heading::Zone::Cut)
+        .value("Stoping", heading::Zone::Stoping)
+        .value("Buffer", heading::Zone::Buffer)
+        .value("Contour", heading::Zone::Contour)
+        .value("Lifter", heading::Zone::Lifter);
+    nb::class_<heading::FaceHole>(hd, "FaceHole", "A face hole: id, zone, cut square (-1 outside), position, Rd (m), flags.")
+        .def_ro("id", &heading::FaceHole::id)
+        .def_ro("zone", &heading::FaceHole::zone)
+        .def_ro("square", &heading::FaceHole::square)
+        .def_ro("x", &heading::FaceHole::x)
+        .def_ro("y", &heading::FaceHole::y)
+        .def_ro("rd_m", &heading::FaceHole::rd_m)
+        .def_ro("charged", &heading::FaceHole::charged)
+        .def_ro("fill", &heading::FaceHole::fill);
+    nb::class_<heading::FaceLayout>(hd, "FaceLayout", "Face holes, area, coverage and what the layout left uncovered.")
+        .def_ro("holes", &heading::FaceLayout::holes)
+        .def_ro("area_m2", &heading::FaceLayout::area_m2)
+        .def_ro("coverage", &heading::FaceLayout::coverage)
+        .def_ro("uncovered_m2", &heading::FaceLayout::uncovered_m2)
+        .def_ro("contour_over_ids", &heading::FaceLayout::contour_over_ids)
+        .def_ro("fill_cap_hit", &heading::FaceLayout::fill_cap_hit)
+        .def_prop_ro("uncovered", [to_xy](const heading::FaceLayout& l) { return to_xy(l.uncovered); })
+        .def_prop_ro("cut_square", [to_xy](const heading::FaceLayout& l) { return to_xy(l.cut_square); });
+    hd.def(
+        "section",
+        [to_xy](double width_m, double height_m, double crown_radius_m, bool arched, double resolution_m) {
+            return to_xy(heading::section(width_m, height_m, crown_radius_m,
+                                          arched ? heading::Shape::Arched : heading::Shape::Rectangular, resolution_m));
+        },
+        nb::arg("width_m"), nb::arg("height_m"), nb::arg("crown_radius_m"), nb::arg("arched"),
+        nb::arg("resolution_m") = 0.05, "Drift section, floor at y = 0, counter-clockwise, open.");
+    hd.def(
+        "coverage",
+        [to_points, to_xy](const std::vector<XY>& outline, const std::vector<std::tuple<double, double, double>>& holes,
+                          double resolution_m, const std::vector<XY>& covered) {
+            std::vector<heading::FaceHole> hs;
+            for (const auto& [x, y, rd] : holes) hs.push_back({0, heading::Zone::Stoping, -1, x, y, rd, true, false});
+            const auto c = heading::coverage(to_points(outline), hs, resolution_m, to_points(covered));
+            return std::make_tuple(c.fraction, c.uncovered_m2, to_xy(c.uncovered));
+        },
+        nb::arg("outline"), nb::arg("holes"), nb::arg("resolution_m") = 0.02, nb::arg("covered") = std::vector<XY>{},
+        "Coverage by damage circles (x, y, rd): (fraction, uncovered_m2, uncovered points).");
+    hd.def(
+        "layout",
+        [to_points](const std::vector<XY>& outline, double buffer_rd_m, double buffer_spacing_m, double lifter_rd_m,
+                    double lifter_spacing_m, double stoping_rd_m, std::optional<double> contour_spacing_m,
+                    std::optional<XY> cut_center, double relief_diameter_mm, const std::vector<double>& squares_m,
+                    int fill_cap) {
+            heading::LayoutParams p{buffer_rd_m, buffer_spacing_m, lifter_rd_m, lifter_spacing_m, stoping_rd_m};
+            if (contour_spacing_m) p.contour_spacing_m = *contour_spacing_m;
+            if (cut_center)
+                p.cut = heading::Cut{{cut_center->first, cut_center->second}, relief_diameter_mm, squares_m};
+            p.fill_cap = fill_cap;
+            return heading::layout(to_points(outline), p);
+        },
+        nb::arg("outline"), nb::arg("buffer_rd_m"), nb::arg("buffer_spacing_m"), nb::arg("lifter_rd_m"),
+        nb::arg("lifter_spacing_m"), nb::arg("stoping_rd_m"), nb::arg("contour_spacing_m").none(),
+        nb::arg("cut_center").none(), nb::arg("relief_diameter_mm"), nb::arg("squares_m"), nb::arg("fill_cap"),
+        "Face layout by zones (relief, cut, stoping, buffer, contour, lifters).");
 }

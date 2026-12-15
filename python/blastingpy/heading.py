@@ -9,6 +9,8 @@ in m, hole and charge diameters in mm, densities in kg/m3, detonation velocity i
 * :func:`damage_radius_methods`: damage radius Rd by Ash's K_B, by energy and by pressure (eqs. 17, 19, 20), side by
   side; they are different methods, nothing here picks one.
 * :func:`contour_spacing`: contour hole spacing (eq. 27) and its maximum (eq. 28), with a crushing warning.
+* :func:`section`, :func:`layout` and :func:`coverage`: the drift section, the face layout by zones (relief, cut,
+  stoping, buffer, contour, lifters) and the damage-circle coverage of the section. Design decisions, not formulas.
 """
 
 from __future__ import annotations
@@ -16,14 +18,16 @@ from __future__ import annotations
 import math
 import warnings
 
+import numpy as np
 import pandas as pd
 
 from ._blastingpy_core import _heading as _hd
 
 DAMAGE_RADIUS_METHODS = ("ash", "energy", "pressure")
+ZONES = ("relief", "cut", "stoping", "buffer", "contour", "lifter")
 
 __all__ = ["DAMAGE_RADIUS_METHODS", "explosion_pressure", "detonation_pressure", "wall_pressure",
-           "damage_radius_methods", "contour_spacing"]
+           "damage_radius_methods", "contour_spacing", "ZONES", "section", "layout", "coverage"]
 
 
 def _error(name: str, detail: str) -> ValueError:
@@ -122,3 +126,118 @@ def contour_spacing(*, hole_diameter_mm: float, tensile_strength_mpa: float, wal
                       f"{ucs_mpa:g} MPa; change the explosive, the hole or the charge diameter (HJ p. 10)",
                       UserWarning, stacklevel=2)
     return {"spacing_m": spacing, "max_spacing_m": smax}
+
+
+def _xy(name: str, values) -> list:
+    try:
+        a = np.asarray(values, dtype=float)
+    except (TypeError, ValueError):
+        raise _error(name, "must be an (N, 2) array of numbers") from None
+    if a.ndim != 2 or a.shape[1] != 2:
+        raise _error(name, f"must be an (N, 2) array of numbers. Received shape: {a.shape}")
+    return a.tolist()
+
+
+def section(width_m: float, height_m: float, *, crown_radius_m: float | None = None, shape: str = "arched",
+            resolution_m: float = 0.05) -> np.ndarray:
+    """Drift section as an (n, 2) array in m: floor on y = 0, axis on x = 0, counter-clockwise, open (no repeated point).
+
+    ``shape="arched"``: two quarter circles of ``crown_radius_m`` (default width / 2, a semicircle) joined by a
+    straight stretch; ``"rectangular"`` ignores the crown radius. ``resolution_m`` is the arc chord step.
+    """
+    if shape not in ("arched", "rectangular"):
+        raise _error("shape", f"must be one of ['arched', 'rectangular']. Received: {shape!r}")
+    r = width_m / 2 if crown_radius_m is None else crown_radius_m
+    return np.array(_hd.section(width_m, height_m, r, shape == "arched", resolution_m), dtype=float)
+
+
+_CUT_KEYS = ("center", "relief_diameter_mm", "squares_m")
+
+
+def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spacing_m: float, lifter_rd_m: float,
+           lifter_spacing_m: float, stoping_rd_m: float, contour_spacing_m: float | None = None,
+           cut: dict | None = None, fill_cap: int = 100) -> pd.DataFrame:
+    """Face layout inside ``outline`` (an (n, 2) polygon in m, any orientation, open or closed; its lowest side must
+    be horizontal: the floor), one row per hole.
+
+    ``cut`` is ``{"center": (x, y), "relief_diameter_mm": d, "squares_m": [a0, a1, ...]}`` (squares of growing side,
+    each turned 45 degrees from the last); an unknown or missing key raises ValueError. Without a cut the face has no
+    free surface to break to and a warning says so. Columns: ``hole_id``, ``zone`` (one of :data:`ZONES`), ``square``
+    (-1 outside the cut), ``x_m``, ``y_m``, ``rd_m`` (damage radius), ``diameter_mm`` (the relief diameter on the relief
+    hole, else ``hole_diameter_mm``), ``charged`` and ``fill`` (a stoping hole added to close a gap). ``attrs``:
+    ``area_m2``, ``coverage``, ``uncovered_m2``, ``outline``, ``cut_center`` (the section centroid without a cut),
+    ``cut_square`` (corners of the last cut square, only with a cut) and ``warnings`` (a tuple; each is also a
+    ``UserWarning``). Warns when the coverage is below 1, with the uncovered area in m2.
+    """
+    pts = _xy("outline", outline)
+    _hd._require_hole_diameter(hole_diameter_mm)
+    center, relief_d, squares = None, 0.0, []
+    if cut is not None:
+        if not isinstance(cut, dict):
+            raise _error("cut", f"must be a dict with keys {list(_CUT_KEYS)}")
+        bad = sorted(set(cut) - set(_CUT_KEYS)) + [f"{k} (missing)" for k in _CUT_KEYS if k not in cut]
+        if bad:
+            raise _error("cut", f"has unknown or missing keys: {bad}. Expected keys: {list(_CUT_KEYS)}")
+        try:
+            center = tuple(float(v) for v in cut["center"])
+            relief_d, squares = float(cut["relief_diameter_mm"]), [float(v) for v in cut["squares_m"]]
+        except (TypeError, ValueError):
+            raise _error("cut", "values must be numbers: center (x, y), relief_diameter_mm, squares_m list") from None
+        if len(center) != 2:
+            raise _error("cut", "center must be (x, y)")
+    lay = _hd.layout(pts, buffer_rd_m, buffer_spacing_m, lifter_rd_m, lifter_spacing_m, stoping_rd_m,
+                     contour_spacing_m, center, relief_d, squares, fill_cap)
+    names = {h: z for z, h in zip(ZONES, ("Relief", "Cut", "Stoping", "Buffer", "Contour", "Lifter"))}
+    rows = [{"hole_id": h.id, "zone": names[h.zone.name], "square": h.square, "x_m": h.x, "y_m": h.y, "rd_m": h.rd_m,
+             "diameter_mm": relief_d if h.zone.name == "Relief" else hole_diameter_mm, "charged": h.charged,
+             "fill": h.fill} for h in lay.holes]
+    df = pd.DataFrame(rows)
+    notes = []
+    if cut is None:
+        notes.append("no cut: the face has no free surface to break to; give cut={'center': ..., "
+                     "'relief_diameter_mm': ..., 'squares_m': [...]}")
+    if lay.contour_over_ids:
+        notes.append(f"contour holes {list(lay.contour_over_ids)} are farther from a neighbour than "
+                     f"contour_spacing_m = {contour_spacing_m:g} m")
+    if lay.fill_cap_hit:
+        notes.append(f"fill_cap = {fill_cap} reached with {lay.uncovered_m2:.3f} m2 of the section still uncovered")
+    if lay.coverage < 1:
+        notes.append(f"coverage {lay.coverage:.4f}: {lay.uncovered_m2:.3f} m2 of the section is not covered by any "
+                     "damage circle")
+    for n in notes:
+        warnings.warn(n, UserWarning, stacklevel=2)
+    poly = np.array(pts, dtype=float)
+    df.attrs.update(area_m2=lay.area_m2, coverage=lay.coverage, uncovered_m2=lay.uncovered_m2, outline=poly,
+                    cut_center=np.array(center if cut is not None else _centroid(poly)), warnings=tuple(notes))
+    if cut is not None:
+        df.attrs["cut_square"] = np.array(lay.cut_square, dtype=float)
+    return df
+
+
+def _centroid(p: np.ndarray) -> tuple[float, float]:
+    q = p - p[0]
+    x, y, x2, y2 = q[:, 0], q[:, 1], np.roll(q[:, 0], -1), np.roll(q[:, 1], -1)
+    c = x * y2 - x2 * y
+    a = c.sum()
+    return (p[0, 0] + ((x + x2) * c).sum() / (3 * a), p[0, 1] + ((y + y2) * c).sum() / (3 * a))
+
+
+def coverage(holes: pd.DataFrame, outline=None, *, resolution_m: float = 0.02) -> dict:
+    """Share of the section inside a damage circle (``x_m``, ``y_m``, ``rd_m``; circles with rd = 0 do not count).
+
+    ``outline`` defaults to ``holes.attrs["outline"]`` (a ValueError if neither exists). The last cut square of a
+    :func:`layout` result (``attrs["cut_square"]``) counts as covered: the cut breaks toward the relief hole. Returns
+    ``fraction``, ``uncovered_m2`` and ``uncovered`` (an (n, 2) array of the uncovered grid points).
+    """
+    if outline is None:
+        outline = holes.attrs.get("outline")
+        if outline is None:
+            raise _error("outline", "is required: give it or use the DataFrame returned by layout()")
+    missing = [c for c in ("x_m", "y_m", "rd_m") if c not in holes.columns]
+    if missing:
+        raise _error("holes", f"must have the columns x_m, y_m, rd_m. Missing: {missing}")
+    circles = list(zip(holes["x_m"].astype(float), holes["y_m"].astype(float), holes["rd_m"].astype(float)))
+    square = holes.attrs.get("cut_square")
+    frac, unc_m2, unc = _hd.coverage(_xy("outline", outline), circles, resolution_m,
+                                     [] if square is None else _xy("cut_square", square))
+    return {"fraction": frac, "uncovered_m2": unc_m2, "uncovered": np.array(unc, dtype=float).reshape(-1, 2)}

@@ -1093,13 +1093,14 @@ def _one_polyline(msp, layer: str):
     return pts, bool(e.is_closed)
 
 
-def read_dxf_outline(path, *, outline_layer: str, crest_layer: str) -> tuple[np.ndarray, np.ndarray]:
+def read_dxf_outline(path, *, outline_layer: str, crest_layer: str | None = None) -> tuple[np.ndarray, np.ndarray | None]:
     """Outline and crest of a bench from a DXF file, as (N, 2) arrays in the file's units (m for a pattern).
 
     Each layer must hold exactly one LWPOLYLINE or POLYLINE (layer names are case-insensitive, as in DXF). Points are
     returned in world coordinates (mirrored drawings with extrusion (0, 0, -1) are handled) and arcs (bulges) are
     replaced by chords within 0.05 m. The outline must be closed, by the closed flag or by a last point equal to the
-    first (that repeated point is dropped); the crest may be open or closed. Warns
+    first (that repeated point is dropped); the crest may be open or closed. Without ``crest_layer`` (a heading
+    section has no crest) it returns ``(outline, None)``. Warns
     when the header ``$INSUNITS`` gives units other than metres (6) or unitless (0). Needs
     ``pip install blastingpy[dxf]``.
     """
@@ -1116,4 +1117,4 @@ def read_dxf_outline(path, *, outline_layer: str, crest_layer: str) -> tuple[np.
     if not closed:
         raise ValueError(f"layer '{outline_layer}': the outline polyline is not closed (set the closed flag or "
                          "repeat the first point at the end)")
-    return outline, _one_polyline(msp, crest_layer)[0]
+    return outline, None if crest_layer is None else _one_polyline(msp, crest_layer)[0]

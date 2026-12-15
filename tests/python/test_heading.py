@@ -3,6 +3,8 @@
 import math
 import warnings
 
+import pandas as pd
+
 import pytest
 
 from blastingpy import heading
@@ -110,4 +112,96 @@ def test_contour_needs_a_pressure():
 
 def test_public_names():
     assert set(heading.__all__) == {"DAMAGE_RADIUS_METHODS", "explosion_pressure", "detonation_pressure",
-                                    "wall_pressure", "damage_radius_methods", "contour_spacing"}
+                                    "wall_pressure", "damage_radius_methods", "contour_spacing", "ZONES", "section", "layout",
+                                    "coverage"}
+
+
+# --- sección, malla y cobertura -------------------------------------------------------------------------------------
+
+import numpy as np  # noqa: E402
+
+from blastingpy import io  # noqa: E402
+
+PAPER = dict(hole_diameter_mm=45, buffer_rd_m=0.5, buffer_spacing_m=0.7, lifter_rd_m=0.7, lifter_spacing_m=1.0,
+             stoping_rd_m=0.5)
+CUT = {"center": (0.0, 1.4), "relief_diameter_mm": 102.0, "squares_m": [0.3, 0.55, 0.9, 1.4]}
+
+
+def test_layout_paper_drift():
+    out = heading.section(4.5, 4.0, crown_radius_m=2.25)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        h = heading.layout(out, cut=CUT, **PAPER)
+    assert set(h["zone"]) == set(heading.ZONES)
+    assert h.attrs["coverage"] >= 0.999
+    assert h.attrs["cut_square"].shape == (4, 2)
+    assert h.attrs["warnings"] == ()
+    relief = h[h["zone"] == "relief"]
+    assert (relief["diameter_mm"] == 102.0).all() and (h[h["zone"] != "relief"]["diameter_mm"] == 45).all()
+    assert list(h["hole_id"]) == list(range(1, len(h) + 1))
+
+
+def test_layout_small_stoping_rd_has_no_gap_in_last_square():
+    out = heading.section(4.5, 4.0, crown_radius_m=2.25)
+    h = heading.layout(out, cut=CUT, **{**PAPER, "stoping_rd_m": 0.3})
+    assert h.attrs["coverage"] >= 0.999
+    assert heading.coverage(h)["fraction"] == pytest.approx(h.attrs["coverage"])
+    h.attrs.pop("cut_square")
+    assert heading.coverage(h)["fraction"] < h.attrs["coverage"]
+
+
+def test_layout_cut_keys():
+    out = heading.section(4.5, 4.0)
+    with pytest.raises(ValueError, match="centre"):
+        heading.layout(out, cut={"centre": (0, 1.4), "relief_diameter_mm": 102, "squares_m": [0.3]}, **PAPER)
+    with pytest.raises(ValueError, match="squares_m"):
+        heading.layout(out, cut={"center": (0, 1.4), "relief_diameter_mm": 102}, **PAPER)
+
+
+def test_layout_without_cut_warns():
+    out = heading.section(4.5, 4.0)
+    with pytest.warns(UserWarning, match="no free surface"):
+        h = heading.layout(out, **PAPER)
+    assert "cut_square" not in h.attrs
+    assert any("no cut" in w for w in h.attrs["warnings"])
+    assert h.attrs["cut_center"] == pytest.approx((0.0, h.attrs["cut_center"][1]), abs=1e-6)
+
+
+def test_layout_warns_when_not_covered():
+    out = heading.section(4.5, 4.0, crown_radius_m=2.25)
+    with pytest.warns(UserWarning, match="not covered"):
+        h = heading.layout(out, cut=CUT, fill_cap=0, **{**PAPER, "stoping_rd_m": 2.0})
+    assert h.attrs["coverage"] < 1 and h.attrs["uncovered_m2"] > 0
+
+
+def test_coverage_of_hand_pattern():
+    square = [(0, 0), (2, 0), (2, 2), (0, 2)]
+    h = pd.DataFrame({"x_m": [0.5, 1.5, 1.0], "y_m": [0.5, 0.5, 1.5], "rd_m": [0.5] * 3})
+    c = heading.coverage(h, square)
+    assert c["fraction"] == pytest.approx(3 * math.pi * 0.25 / 4, rel=0.05)
+    assert c["uncovered_m2"] == pytest.approx(4 - 3 * math.pi * 0.25, rel=0.05)
+    assert c["uncovered"].shape[1] == 2
+
+
+def test_coverage_needs_outline():
+    h = pd.DataFrame({"x_m": [0.5], "y_m": [0.5], "rd_m": [0.5]})
+    with pytest.raises(ValueError, match="outline"):
+        heading.coverage(h)
+
+
+def test_section_shapes():
+    assert heading.section(4.0, 3.0, shape="rectangular").tolist() == [[-2, 0], [2, 0], [2, 3], [-2, 3]]
+    with pytest.raises(ValueError, match="shape"):
+        heading.section(4.0, 3.0, shape="round")
+
+
+def test_read_dxf_outline_without_crest(tmp_path):
+    ezdxf = pytest.importorskip("ezdxf")
+    doc = ezdxf.new("R2010")
+    doc.layers.add("SECCION")
+    doc.modelspace().add_lwpolyline([(-2, 0), (2, 0), (2, 3), (-2, 3)], close=True, dxfattribs={"layer": "SECCION"})
+    f = tmp_path / "seccion.dxf"
+    doc.saveas(f)
+    outline, crest = io.read_dxf_outline(f, outline_layer="SECCION")
+    assert crest is None
+    np.testing.assert_allclose(outline, [[-2, 0], [2, 0], [2, 3], [-2, 3]])
