@@ -143,7 +143,9 @@ def test_layout_paper_drift():
 
 def test_layout_small_stoping_rd_has_no_gap_in_last_square():
     out = heading.section(4.5, 4.0, crown_radius_m=2.25)
-    h = heading.layout(out, cut=CUT, **{**PAPER, "stoping_rd_m": 0.3})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        h = heading.layout(out, cut=CUT, **{**PAPER, "stoping_rd_m": 0.3})
     assert h.attrs["coverage"] >= 0.999
     assert heading.coverage(h)["fraction"] == pytest.approx(h.attrs["coverage"])
     h.attrs.pop("cut_square")
@@ -164,13 +166,36 @@ def test_layout_without_cut_warns():
         h = heading.layout(out, **PAPER)
     assert "cut_square" not in h.attrs
     assert any("no cut" in w for w in h.attrs["warnings"])
-    assert h.attrs["cut_center"] == pytest.approx((0.0, h.attrs["cut_center"][1]), abs=1e-6)
+    p = np.vstack([out, out[:1]])  # centroide de área por la fórmula del cordón, calculado aparte
+    cr = p[:-1, 0] * p[1:, 1] - p[1:, 0] * p[:-1, 1]
+    cy = ((p[:-1, 1] + p[1:, 1]) * cr).sum() / (3 * cr.sum())
+    assert h.attrs["cut_center"] == pytest.approx((0.0, cy), abs=1e-6)
+    with pytest.warns(UserWarning):
+        g = heading.layout(out, cut=CUT, **{**PAPER, "stoping_rd_m": 2.0}, fill_cap=0)
+    assert tuple(g.attrs["cut_center"]) == CUT["center"]
+
+
+@pytest.mark.parametrize("call", [
+    lambda o: heading.section("4.5", 4.0),
+    lambda o: heading.section(True, 4.0),
+    lambda o: heading.section(4.5, float("inf")),
+    lambda o: heading.section(4.5, 4.0, resolution_m=float("nan")),
+    lambda o: heading.layout(o, **{**PAPER, "contour_spacing_m": float("nan")}),
+    lambda o: heading.layout(o, **{**PAPER, "buffer_rd_m": "0.5"}),
+    lambda o: heading.layout(o, fill_cap="100", **PAPER),
+    lambda o: heading.layout(o, fill_cap=True, **PAPER),
+    lambda o: heading.layout(np.array([[0, 0], [1, 0], [1, np.nan], [0, 1]]), **PAPER),
+])
+def test_layout_and_section_validate_numbers(call):
+    with pytest.raises(ValueError, match=r"Domain error \[BlastingPy\]"):
+        call(heading.section(4.5, 4.0))
 
 
 def test_layout_warns_when_not_covered():
     out = heading.section(4.5, 4.0, crown_radius_m=2.25)
-    with pytest.warns(UserWarning, match="not covered"):
+    with pytest.warns(UserWarning) as rec:
         h = heading.layout(out, cut=CUT, fill_cap=0, **{**PAPER, "stoping_rd_m": 2.0})
+    assert any("not covered" in str(w.message) for w in rec) and any("fill_cap" in str(w.message) for w in rec)
     assert h.attrs["coverage"] < 1 and h.attrs["uncovered_m2"] > 0
 
 

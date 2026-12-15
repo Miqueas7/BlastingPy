@@ -34,6 +34,17 @@ def _error(name: str, detail: str) -> ValueError:
     return ValueError(f"Domain error [BlastingPy]: parameter '{name}' {detail}")
 
 
+def _number(v) -> bool:
+    """A finite real number (a bool is not one)."""
+    return isinstance(v, (int, float, np.number)) and not isinstance(v, (bool, np.bool_)) and math.isfinite(v)
+
+
+def _need_numbers(**values) -> None:
+    for name, v in values.items():
+        if not _number(v):
+            raise _error(name, f"must be a finite number. Received: {v!r}")
+
+
 def explosion_pressure(*, density_kg_m3: float, vod_km_s: float) -> float:
     """Explosion pressure Pe = rho D^2 / 8 in MPa (HJ p. 7, eq. 3); density in kg/m3, VOD in km/s."""
     return _hd.explosion_pressure_mpa(density_kg_m3, vod_km_s)
@@ -135,6 +146,8 @@ def _xy(name: str, values) -> list:
         raise _error(name, "must be an (N, 2) array of numbers") from None
     if a.ndim != 2 or a.shape[1] != 2:
         raise _error(name, f"must be an (N, 2) array of numbers. Received shape: {a.shape}")
+    if not np.isfinite(a).all():
+        raise _error(name, "must have finite coordinates (no NaN or inf)")
     return a.tolist()
 
 
@@ -147,6 +160,9 @@ def section(width_m: float, height_m: float, *, crown_radius_m: float | None = N
     """
     if shape not in ("arched", "rectangular"):
         raise _error("shape", f"must be one of ['arched', 'rectangular']. Received: {shape!r}")
+    _need_numbers(width_m=width_m, height_m=height_m, resolution_m=resolution_m)
+    if crown_radius_m is not None:
+        _need_numbers(crown_radius_m=crown_radius_m)
     r = width_m / 2 if crown_radius_m is None else crown_radius_m
     return np.array(_hd.section(width_m, height_m, r, shape == "arched", resolution_m), dtype=float)
 
@@ -170,6 +186,12 @@ def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spaci
     ``UserWarning``). Warns when the coverage is below 1, with the uncovered area in m2.
     """
     pts = _xy("outline", outline)
+    _need_numbers(hole_diameter_mm=hole_diameter_mm, buffer_rd_m=buffer_rd_m, buffer_spacing_m=buffer_spacing_m,
+                  lifter_rd_m=lifter_rd_m, lifter_spacing_m=lifter_spacing_m, stoping_rd_m=stoping_rd_m)
+    if contour_spacing_m is not None:  # NaN es el «sin dato» de C++: aquí no puede colarse
+        _need_numbers(contour_spacing_m=contour_spacing_m)
+    if not isinstance(fill_cap, (int, np.integer)) or isinstance(fill_cap, (bool, np.bool_)):
+        raise _error("fill_cap", f"must be an integer. Received: {fill_cap!r}")
     _hd._require_hole_diameter(hole_diameter_mm)
     center, relief_d, squares = None, 0.0, []
     if cut is not None:
@@ -185,6 +207,8 @@ def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spaci
             raise _error("cut", "values must be numbers: center (x, y), relief_diameter_mm, squares_m list") from None
         if len(center) != 2:
             raise _error("cut", "center must be (x, y)")
+        if not all(map(math.isfinite, (*center, relief_d, *squares))):
+            raise _error("cut", "values must be finite numbers")
     lay = _hd.layout(pts, buffer_rd_m, buffer_spacing_m, lifter_rd_m, lifter_spacing_m, stoping_rd_m,
                      contour_spacing_m, center, relief_d, squares, fill_cap)
     names = {h: z for z, h in zip(ZONES, ("Relief", "Cut", "Stoping", "Buffer", "Contour", "Lifter"))}
