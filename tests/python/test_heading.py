@@ -113,7 +113,7 @@ def test_contour_needs_a_pressure():
 def test_public_names():
     assert set(heading.__all__) == {"DAMAGE_RADIUS_METHODS", "explosion_pressure", "detonation_pressure",
                                     "wall_pressure", "damage_radius_methods", "contour_spacing", "ZONES", "section", "layout",
-                                    "coverage"}
+                                    "coverage", "sequence", "charge"}
 
 
 # --- sección, malla y cobertura -------------------------------------------------------------------------------------
@@ -230,3 +230,122 @@ def test_read_dxf_outline_without_crest(tmp_path):
     outline, crest = io.read_dxf_outline(f, outline_layer="SECCION")
     assert crest is None
     np.testing.assert_allclose(outline, [[-2, 0], [2, 0], [2, 3], [-2, 3]])
+
+
+# --- retardos por anillos y carga -----------------------------------------------------------------------------------
+
+DELAYS = {"cut": [0.0, 0.025, 0.05, 0.075], "stoping": [0.1, 0.15, 0.2], "buffer": [0.25], "contour": 0.3,
+          "lifter": [0.35]}
+CHARGES = {z: {"charge_length_m": 2.0, "charge_diameter_mm": 32.0, "explosive_density_kg_m3": 1000.0}
+           for z in ("cut", "stoping", "buffer", "lifter")}
+CHARGES["contour"] = {"charge_length_m": 2.0, "charge_diameter_mm": 22.0, "explosive_density_kg_m3": 1000.0,
+                      "vod_km_s": 4.0}
+
+
+@pytest.fixture(scope="module")
+def face():
+    out = heading.section(4.5, 4.0, crown_radius_m=2.25)
+    return heading.layout(out, cut=CUT, **PAPER)
+
+
+def test_sequence_rings_split_evenly(face):
+    h = heading.sequence(face, delays_s={**DELAYS, "stoping": [0.1, 0.15, 0.2]})
+    s = h[h["zone"] == "stoping"].copy()
+    sizes = s.groupby("ring").size()
+    assert list(sizes.index) == [0, 1, 2] and sizes.max() - sizes.min() <= 1
+    cx, cy = face.attrs["cut_center"]
+    s["d"] = np.hypot(s["x_m"] - cx, s["y_m"] - cy)
+    assert s.groupby("ring")["d"].mean().is_monotonic_increasing
+    assert (s["firing_time_s"] == s["delay_s"]).all()
+    assert set(s["delay_s"]) == {0.1, 0.15, 0.2}
+    assert "ring" not in face.columns  # copia
+
+
+def test_sequence_one_time_per_zone(face):
+    h = heading.sequence(face, delays_s=DELAYS)
+    assert (h[h["zone"] == "contour"]["delay_s"] == 0.3).all() and (h[h["zone"] == "contour"]["ring"] == 0).all()
+    relief = h[h["zone"] == "relief"]
+    assert (relief["ring"] == -1).all() and relief["delay_s"].isna().all() and relief["firing_time_s"].isna().all()
+    cut = h[h["zone"] == "cut"]
+    assert (cut["ring"] == cut["square"]).all()
+    assert cut.groupby("square")["delay_s"].first().tolist() == DELAYS["cut"]
+    assert h.attrs["cut_center"] is not None and h.attrs["coverage"] == face.attrs["coverage"]
+
+
+def test_sequence_cut_needs_one_time_per_square(face):
+    with pytest.raises(ValueError, match="cut"):
+        heading.sequence(face, delays_s={**DELAYS, "cut": [0.0, 0.025, 0.05]})
+
+
+def test_sequence_missing_zone_raises(face):
+    with pytest.raises(ValueError, match="lifter"):
+        heading.sequence(face, delays_s={k: v for k, v in DELAYS.items() if k != "lifter"})
+    with pytest.raises(ValueError, match="stoping"):
+        heading.sequence(face, delays_s={**DELAYS, "stoping": [0.1, -0.2]})
+
+
+def test_sequence_out_of_order_warns(face):
+    with pytest.warns(UserWarning, match=r"lifter.*cut|cut.*lifter") as rec:
+        h = heading.sequence(face, delays_s={**DELAYS, "lifter": [0.0], "cut": [0.1, 0.12, 0.14, 0.16]})
+    assert len(rec) >= 1 and any("lifter" in w and "cut" in w for w in h.attrs["warnings"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert heading.sequence(face, delays_s=DELAYS).attrs["warnings"] == ()
+
+
+def _expected_kg(zone):
+    c = CHARGES[zone]
+    return heading_linear(c) * c["charge_length_m"]
+
+
+def heading_linear(c):
+    from blastingpy import flyrock
+    return flyrock.linear_charge(c["charge_diameter_mm"], c["explosive_density_kg_m3"])
+
+
+def test_charge_totals_and_powder_factor(face):
+    h = heading.charge(face, hole_length_m=2.4, advance_m=2.2, charges=CHARGES)
+    n = face[face["charged"]].groupby("zone").size()
+    by_zone = {z: n[z] * _expected_kg(z) for z in n.index} | {"relief": 0.0}
+    assert h.attrs["charge_by_zone_kg"] == pytest.approx(by_zone)
+    total = sum(by_zone.values())
+    assert h.attrs["total_charge_kg"] == pytest.approx(total)
+    assert h.attrs["powder_factor_kg_m3"] == pytest.approx(total / (face.attrs["area_m2"] * 2.2))
+    assert "max_charge_per_delay_kg" not in h.attrs
+    relief = h[h["zone"] == "relief"]
+    assert (relief["charge_kg"] == 0).all() and (relief["charge_length_m"] == 0).all()
+    c = h[h["zone"] == "contour"]
+    assert c["wall_pressure_mpa"].notna().all() and h[h["zone"] == "buffer"]["wall_pressure_mpa"].isna().all()
+    from blastingpy import flyrock
+    assert c["linear_charge_kg_m"].iloc[0] == pytest.approx(flyrock.linear_charge(22.0, 1000.0))
+    assert "charge_kg" not in face.columns
+
+
+def test_charge_contour_crushing_warns(face):
+    with pytest.warns(UserWarning, match="crush") as rec:
+        h = heading.charge(face, hole_length_m=2.4, advance_m=2.2, charges=CHARGES, rock_ucs_mpa=20.0)
+    ids = face[face["zone"] == "contour"]["hole_id"].tolist()
+    assert str(ids) in str(rec[0].message) and h.attrs["warnings"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        heading.charge(face, hole_length_m=2.4, advance_m=2.2, charges=CHARGES, rock_ucs_mpa=1e5)
+
+
+def test_charge_longer_than_hole_raises(face):
+    with pytest.raises(ValueError, match="charge_length_m"):
+        heading.charge(face, hole_length_m=1.5, advance_m=1.2, charges=CHARGES)
+    wide = {**CHARGES, "buffer": {**CHARGES["buffer"], "charge_diameter_mm": 50.0}}
+    with pytest.raises(ValueError, match="charge_diameter_mm"):
+        heading.charge(face, hole_length_m=2.4, advance_m=2.2, charges=wide)
+    with pytest.raises(ValueError, match="lifter"):
+        heading.charge(face, hole_length_m=2.4, advance_m=2.2, charges={k: v for k, v in CHARGES.items() if k != "lifter"})
+
+
+def test_max_charge_per_delay(face):
+    h = heading.charge(heading.sequence(face, delays_s=DELAYS), hole_length_m=2.4, advance_m=2.2, charges=CHARGES)
+    sums = [len(face[(face["zone"] == z) & face["charged"]]) * _expected_kg(z)
+            for z in ("stoping", "buffer", "contour", "lifter")]
+    sums += [len(face[(face["zone"] == "cut") & (face["square"] == i)]) * _expected_kg("cut") for i in range(4)]
+    assert h.attrs["max_charge_per_delay_kg"] == pytest.approx(max(sums))
+    assert h.attrs["total_charge_kg"] == pytest.approx(sum(
+        len(face[(face["zone"] == z) & face["charged"]]) * _expected_kg(z) for z in CHARGES))

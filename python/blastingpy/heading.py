@@ -11,6 +11,8 @@ in m, hole and charge diameters in mm, densities in kg/m3, detonation velocity i
 * :func:`contour_spacing`: contour hole spacing (eq. 27) and its maximum (eq. 28), with a crushing warning.
 * :func:`section`, :func:`layout` and :func:`coverage`: the drift section, the face layout by zones (relief, cut,
   stoping, buffer, contour, lifters) and the damage-circle coverage of the section. Design decisions, not formulas.
+* :func:`sequence` and :func:`charge`: delay times by ring from the cut outward, and the charge per zone with its wall
+  pressure. Also design decisions: the times and charges are the user's, the functions only distribute and add them.
 """
 
 from __future__ import annotations
@@ -21,13 +23,14 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from . import flyrock
 from ._blastingpy_core import _heading as _hd
 
 DAMAGE_RADIUS_METHODS = ("ash", "energy", "pressure")
 ZONES = ("relief", "cut", "stoping", "buffer", "contour", "lifter")
 
 __all__ = ["DAMAGE_RADIUS_METHODS", "explosion_pressure", "detonation_pressure", "wall_pressure",
-           "damage_radius_methods", "contour_spacing", "ZONES", "section", "layout", "coverage"]
+           "damage_radius_methods", "contour_spacing", "ZONES", "section", "layout", "coverage", "sequence", "charge"]
 
 
 def _error(name: str, detail: str) -> ValueError:
@@ -265,3 +268,151 @@ def coverage(holes: pd.DataFrame, outline=None, *, resolution_m: float = 0.02) -
     frac, unc_m2, unc = _hd.coverage(_xy("outline", outline), circles, resolution_m,
                                      [] if square is None else _xy("cut_square", square))
     return {"fraction": frac, "uncovered_m2": unc_m2, "uncovered": np.array(unc, dtype=float).reshape(-1, 2)}
+
+
+_ORDER = ("cut", "stoping", "buffer", "contour", "lifter")
+
+
+def _need_frame(holes: pd.DataFrame, *cols: str) -> None:
+    missing = [c for c in cols if c not in holes.columns]
+    if missing:
+        raise _error("holes", f"must be the DataFrame returned by layout(); missing columns: {missing}")
+
+
+def _times(zone: str, raw) -> list:
+    vals = [raw] if np.isscalar(raw) else list(raw)
+    if not vals or not all(_number(v) and v >= 0 for v in vals):
+        raise _error("delays_s", f"['{zone}'] must be a time or a non-empty list of times, finite and >= 0 s. "
+                                 f"Received: {raw!r}")
+    return [float(v) for v in vals]
+
+
+def sequence(holes: pd.DataFrame, *, delays_s: dict) -> pd.DataFrame:
+    """Delay times by ring, from the cut outward. Returns a copy of ``holes`` plus ``ring``, ``delay_s`` and
+    ``firing_time_s`` (equal to ``delay_s``).
+
+    ``delays_s[zone]`` is a list of times in s (a single number counts as a list of one); every zone with charged holes
+    must be there. Cut: one time per square (``ring`` = ``square``). Other zones: with k times, the holes sorted by
+    distance to ``attrs["cut_center"]`` (ties by ``hole_id``) are split into k rings of near-equal size, the nearest
+    first. Relief holes get ``ring`` = -1 and NaN times. A ``UserWarning`` (also in ``attrs["warnings"]``) names a pair
+    of zones whose first times do not follow cut, stoping, buffer, contour, lifter.
+    """
+    _need_frame(holes, "hole_id", "zone", "square", "x_m", "y_m", "charged")
+    if not isinstance(delays_s, dict):
+        raise _error("delays_s", "must be a dict {zone: [times in s]}")
+    bad = sorted(set(delays_s) - set(_ORDER))
+    if bad:
+        raise _error("delays_s", f"has unknown zones: {bad}. Zones: {list(_ORDER)}")
+    out = holes.copy()
+    out.attrs = dict(holes.attrs)
+    out["ring"], out["delay_s"] = -1, np.nan
+    center = np.asarray(holes.attrs.get("cut_center", (0.0, 0.0)), dtype=float)
+    first = {}
+    for zone in _ORDER:
+        sel = (out["zone"] == zone) & out["charged"]
+        if not sel.any():
+            continue
+        if zone not in delays_s:
+            raise _error("delays_s", f"must have the zone '{zone}' (it has charged holes)")
+        times = _times(zone, delays_s[zone])
+        idx = out.index[sel]
+        if zone == "cut":
+            squares = int(out.loc[idx, "square"].max()) + 1
+            if len(times) != squares:
+                raise _error("delays_s", f"['cut'] must have one time per cut square ({squares}). Received: {len(times)}")
+            rings = out.loc[idx, "square"].to_numpy()
+        else:
+            z = out.loc[idx]
+            dist = np.hypot(z["x_m"].to_numpy() - center[0], z["y_m"].to_numpy() - center[1])
+            rank = np.empty(len(z), dtype=int)
+            rank[np.lexsort((z["hole_id"].to_numpy(), dist))] = np.arange(len(z))
+            rings = rank * len(times) // len(z)
+        out.loc[idx, "ring"] = rings
+        out.loc[idx, "delay_s"] = np.asarray(times)[rings]
+        first[zone] = min(times)
+    out["firing_time_s"] = out["delay_s"]
+    present = [z for z in _ORDER if z in first]
+    notes = [f"delay order: the first time of '{a}' ({first[a]:g} s) is after the one of '{b}' ({first[b]:g} s); "
+             f"expected {' <= '.join(present)}" for a, b in zip(present, present[1:]) if first[a] > first[b]]
+    for n in notes:
+        warnings.warn(n, UserWarning, stacklevel=2)
+    out.attrs["warnings"] = tuple(holes.attrs.get("warnings", ())) + tuple(notes)
+    return out
+
+
+_CHARGE_KEYS = ("charge_length_m", "charge_diameter_mm", "explosive_density_kg_m3", "explosion_pressure_mpa",
+                "vod_km_s")
+
+
+def charge(holes: pd.DataFrame, *, hole_length_m: float, advance_m: float, charges: dict,
+           rock_ucs_mpa: float | None = None) -> pd.DataFrame:
+    """Charge per hole by zone. Returns a copy of ``holes`` plus ``charge_length_m``, ``charge_diameter_mm``,
+    ``linear_charge_kg_m`` (:func:`blastingpy.flyrock.linear_charge`), ``charge_kg`` and ``wall_pressure_mpa``.
+
+    ``charges[zone]`` is ``{"charge_length_m", "charge_diameter_mm", "explosive_density_kg_m3"}`` plus, optionally,
+    ``"explosion_pressure_mpa"`` or ``"vod_km_s"``; every zone with charged holes must be there. The charge cannot be
+    longer than ``hole_length_m`` nor wider than the hole. Relief holes carry 0. ``wall_pressure_mpa`` (co-volume,
+    :func:`wall_pressure`) is NaN in a zone with neither pressure nor VOD. With ``rock_ucs_mpa``, a ``UserWarning`` (also
+    in ``attrs["warnings"]``) lists the contour holes whose wall pressure exceeds it. ``attrs`` gains
+    ``charge_by_zone_kg``, ``total_charge_kg``, ``powder_factor_kg_m3`` (total / (``area_m2`` x ``advance_m``)) and,
+    when ``delay_s`` exists, ``max_charge_per_delay_kg`` (holes with the same time fire together).
+    """
+    _need_frame(holes, "hole_id", "zone", "diameter_mm", "charged")
+    _need_numbers(hole_length_m=hole_length_m, advance_m=advance_m)
+    if hole_length_m <= 0 or advance_m <= 0:
+        raise _error("hole_length_m", f"and 'advance_m' must be > 0. Received: {hole_length_m!r}, {advance_m!r}")
+    if rock_ucs_mpa is not None:
+        _need_numbers(rock_ucs_mpa=rock_ucs_mpa)
+    if not isinstance(charges, dict):
+        raise _error("charges", "must be a dict {zone: {charge_length_m, charge_diameter_mm, explosive_density_kg_m3}}")
+    out = holes.copy()
+    out.attrs = dict(holes.attrs)
+    for col in ("charge_length_m", "charge_diameter_mm", "linear_charge_kg_m", "charge_kg"):
+        out[col] = 0.0
+    out["wall_pressure_mpa"] = np.nan
+    for zone in _ORDER:
+        sel = (out["zone"] == zone) & out["charged"]
+        if not sel.any():
+            continue
+        c = charges.get(zone)
+        if not isinstance(c, dict):
+            raise _error("charges", f"must have the zone '{zone}' (it has charged holes) as a dict")
+        extra = sorted(set(c) - set(_CHARGE_KEYS))
+        miss = [k for k in _CHARGE_KEYS[:3] if k not in c]
+        if extra or miss:
+            raise _error("charges", f"['{zone}'] has unknown keys {extra} or lacks {miss}. Keys: {list(_CHARGE_KEYS)}")
+        _need_numbers(**{f"charges['{zone}']['{k}']": v for k, v in c.items()})
+        if not 0 < c["charge_length_m"] <= hole_length_m:
+            raise _error("charge_length_m", f"of zone '{zone}' must be > 0 and <= hole_length_m ({hole_length_m:g}). "
+                                            f"Received: {c['charge_length_m']!r}")
+        diam = out.loc[sel, "diameter_mm"]
+        if not 0 < c["charge_diameter_mm"] <= diam.min():
+            raise _error("charge_diameter_mm", f"of zone '{zone}' must be > 0 and <= the hole diameter "
+                                               f"({diam.min():g} mm). Received: {c['charge_diameter_mm']!r}")
+        lin = flyrock.linear_charge(c["charge_diameter_mm"], c["explosive_density_kg_m3"])
+        out.loc[sel, ["charge_length_m", "charge_diameter_mm", "linear_charge_kg_m"]] = [
+            c["charge_length_m"], c["charge_diameter_mm"], lin]
+        out.loc[sel, "charge_kg"] = lin * c["charge_length_m"]
+        if "explosion_pressure_mpa" in c or "vod_km_s" in c:
+            for d in diam.unique():  # one value per hole diameter in the zone
+                pw = wall_pressure(hole_diameter_mm=d, charge_diameter_mm=c["charge_diameter_mm"],
+                                   density_kg_m3=c["explosive_density_kg_m3"],
+                                   explosion_pressure_mpa=c.get("explosion_pressure_mpa"),
+                                   vod_km_s=c.get("vod_km_s"))["wall_pressure_mpa"]
+                out.loc[sel & (out["diameter_mm"] == d), "wall_pressure_mpa"] = pw
+    notes = []
+    if rock_ucs_mpa is not None:
+        over = out[(out["zone"] == "contour") & (out["wall_pressure_mpa"] > rock_ucs_mpa)]
+        if len(over):
+            notes.append(f"crushing around contour holes {over['hole_id'].tolist()}: wall pressure exceeds the UCS "
+                         f"{rock_ucs_mpa:g} MPa (max {over['wall_pressure_mpa'].max():.0f} MPa)")
+    for n in notes:
+        warnings.warn(n, UserWarning, stacklevel=2)
+    by_zone = {z: float(v) for z, v in out.groupby("zone")["charge_kg"].sum().items()}
+    total = float(out["charge_kg"].sum())
+    out.attrs.update(charge_by_zone_kg=by_zone, total_charge_kg=total,
+                     powder_factor_kg_m3=total / (holes.attrs["area_m2"] * advance_m),
+                     warnings=tuple(holes.attrs.get("warnings", ())) + tuple(notes))
+    if "delay_s" in out.columns:
+        out.attrs["max_charge_per_delay_kg"] = float(out.groupby("delay_s")["charge_kg"].sum().max())
+    return out
