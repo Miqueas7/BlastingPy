@@ -204,6 +204,9 @@ def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spaci
         if bad:
             raise _error("cut", f"has unknown or missing keys: {bad}. Expected keys: {list(_CUT_KEYS)}")
         try:
+            raw = [*cut["center"], cut["relief_diameter_mm"], *cut["squares_m"]]
+            if not all(_number(v) for v in raw):  # a bool or NaN is not a number here
+                raise TypeError
             center = tuple(float(v) for v in cut["center"])
             relief_d, squares = float(cut["relief_diameter_mm"]), [float(v) for v in cut["squares_m"]]
         except (TypeError, ValueError):
@@ -306,7 +309,9 @@ def sequence(holes: pd.DataFrame, *, delays_s: dict) -> pd.DataFrame:
     out = holes.copy()
     out.attrs = dict(holes.attrs)
     out["ring"], out["delay_s"] = -1, np.nan
-    center = np.asarray(holes.attrs.get("cut_center", (0.0, 0.0)), dtype=float)
+    if "cut_center" not in holes.attrs:
+        raise _error("holes", "must be the DataFrame returned by layout(): attrs['cut_center'] is missing")
+    center = np.asarray(holes.attrs["cut_center"], dtype=float)
     first = {}
     for zone in _ORDER:
         sel = (out["zone"] == zone) & out["charged"]
@@ -323,7 +328,8 @@ def sequence(holes: pd.DataFrame, *, delays_s: dict) -> pd.DataFrame:
             rings = out.loc[idx, "square"].to_numpy()
         else:
             z = out.loc[idx]
-            dist = np.hypot(z["x_m"].to_numpy() - center[0], z["y_m"].to_numpy() - center[1])
+            # rounded so mirror-symmetric holes tie exactly and the tie falls to hole_id
+            dist = np.round(np.hypot(z["x_m"].to_numpy() - center[0], z["y_m"].to_numpy() - center[1]), 9)
             rank = np.empty(len(z), dtype=int)
             rank[np.lexsort((z["hole_id"].to_numpy(), dist))] = np.arange(len(z))
             rings = rank * len(times) // len(z)
@@ -365,8 +371,14 @@ def charge(holes: pd.DataFrame, *, hole_length_m: float, advance_m: float, charg
         _need_numbers(rock_ucs_mpa=rock_ucs_mpa)
     if not isinstance(charges, dict):
         raise _error("charges", "must be a dict {zone: {charge_length_m, charge_diameter_mm, explosive_density_kg_m3}}")
+    if "area_m2" not in holes.attrs:
+        raise _error("holes", "must be the DataFrame returned by layout(): attrs['area_m2'] is missing")
+    unknown = sorted(set(charges) - set(_ORDER))
+    if unknown:
+        raise _error("charges", f"has unknown zones: {unknown}. Zones: {list(_ORDER)}")
     out = holes.copy()
     out.attrs = dict(holes.attrs)
+    notes = []
     for col in ("charge_length_m", "charge_diameter_mm", "linear_charge_kg_m", "charge_kg"):
         out[col] = 0.0
     out["wall_pressure_mpa"] = np.nan
@@ -394,13 +406,17 @@ def charge(holes: pd.DataFrame, *, hole_length_m: float, advance_m: float, charg
             c["charge_length_m"], c["charge_diameter_mm"], lin]
         out.loc[sel, "charge_kg"] = lin * c["charge_length_m"]
         if "explosion_pressure_mpa" in c or "vod_km_s" in c:
-            for d in diam.unique():  # one value per hole diameter in the zone
-                pw = wall_pressure(hole_diameter_mm=d, charge_diameter_mm=c["charge_diameter_mm"],
-                                   density_kg_m3=c["explosive_density_kg_m3"],
-                                   explosion_pressure_mpa=c.get("explosion_pressure_mpa"),
-                                   vod_km_s=c.get("vod_km_s"))["wall_pressure_mpa"]
-                out.loc[sel & (out["diameter_mm"] == d), "wall_pressure_mpa"] = pw
-    notes = []
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")  # one warning per zone below, not one per hole diameter
+                for d in diam.unique():  # one value per hole diameter in the zone
+                    pw = wall_pressure(hole_diameter_mm=d, charge_diameter_mm=c["charge_diameter_mm"],
+                                       density_kg_m3=c["explosive_density_kg_m3"],
+                                       explosion_pressure_mpa=c.get("explosion_pressure_mpa"),
+                                       vod_km_s=c.get("vod_km_s"))["wall_pressure_mpa"]
+                    out.loc[sel & (out["diameter_mm"] == d), "wall_pressure_mpa"] = pw
+            if out.loc[sel, "wall_pressure_mpa"].isna().any():
+                notes.append(f"zone '{zone}': the co-volume relation (Hustrulid 2007) is outside its range for "
+                             f"{c['explosive_density_kg_m3']:g} kg/m3; wall_pressure_mpa is NaN")
     if rock_ucs_mpa is not None:
         over = out[(out["zone"] == "contour") & (out["wall_pressure_mpa"] > rock_ucs_mpa)]
         if len(over):

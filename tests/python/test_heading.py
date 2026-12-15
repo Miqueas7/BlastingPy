@@ -349,3 +349,45 @@ def test_max_charge_per_delay(face):
     assert h.attrs["max_charge_per_delay_kg"] == pytest.approx(max(sums))
     assert h.attrs["total_charge_kg"] == pytest.approx(sum(
         len(face[(face["zone"] == z) & face["charged"]]) * _expected_kg(z) for z in CHARGES))
+
+
+def test_charge_dense_explosive_one_warning_per_zone(face):
+    dense = {**CHARGES, "contour": {**CHARGES["contour"], "explosive_density_kg_m3": 1500.0, "vod_km_s": 5.0}}
+    with pytest.warns(UserWarning, match="co-volume") as rec:
+        h = heading.charge(face, hole_length_m=2.4, advance_m=2.2, charges=dense)
+    assert len(rec) == 1
+    mine = [w for w in h.attrs["warnings"] if "co-volume" in w]
+    assert len(mine) == 1 and "'contour'" in mine[0]
+    assert h[h["zone"] == "contour"]["wall_pressure_mpa"].isna().all()
+
+
+def test_sequence_rings_exact_with_ties_by_hole_id():
+    # d = 1 for ids 7, 3, 9, 1 (mirror holes) and 2 for ids 5, 4: ranks by (d, id) are 1, 3, 7, 9, 4, 5
+    pts = {7: (0.6, 0.8), 3: (-0.6, 0.8), 9: (0.6, -0.8), 1: (-0.6, -0.8), 5: (2.0, 0.0), 4: (0.0, 2.0)}
+    df = pd.DataFrame({"hole_id": list(pts), "zone": "stoping", "square": -1, "x_m": [p[0] for p in pts.values()],
+                       "y_m": [p[1] for p in pts.values()], "charged": True})
+    df.attrs["cut_center"] = np.array([0.0, 0.0])
+    h = heading.sequence(df, delays_s={"stoping": [0.1, 0.2]}).set_index("hole_id")
+    assert h["ring"].to_dict() == {1: 0, 3: 0, 7: 0, 9: 1, 4: 1, 5: 1}
+
+
+def test_sequence_and_charge_need_layout_attrs(face):
+    bare = pd.DataFrame(face)
+    bare.attrs = {}
+    with pytest.raises(ValueError, match=r"Domain error \[BlastingPy\].*holes.*cut_center"):
+        heading.sequence(bare, delays_s=DELAYS)
+    with pytest.raises(ValueError, match=r"Domain error \[BlastingPy\].*holes.*area_m2"):
+        heading.charge(bare, hole_length_m=2.4, advance_m=2.2, charges=CHARGES)
+
+
+def test_charge_unknown_zone_keys_raise(face):
+    for extra in ("contur", "relief"):
+        with pytest.raises(ValueError, match=extra):
+            heading.charge(face, hole_length_m=2.4, advance_m=2.2, charges={**CHARGES, extra: CHARGES["cut"]})
+
+
+def test_layout_cut_rejects_bools():
+    out = heading.section(4.5, 4.0, crown_radius_m=2.25)
+    for bad in ({**CUT, "relief_diameter_mm": True}, {**CUT, "center": (True, 1.0)}, {**CUT, "squares_m": [True, 0.5]}):
+        with pytest.raises(ValueError, match="cut"):
+            heading.layout(out, cut=bad, **PAPER)
