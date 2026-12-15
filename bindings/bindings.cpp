@@ -12,6 +12,7 @@
 #include "blastingpy/attenuation.hpp"
 #include "blastingpy/criteria_curve.hpp"
 #include "blastingpy/flyrock.hpp"
+#include "blastingpy/heading.hpp"
 #include "blastingpy/least_squares.hpp"
 #include "blastingpy/method_info.hpp"
 #include "blastingpy/nearfield.hpp"
@@ -491,4 +492,40 @@ NB_MODULE(_blastingpy_core, m) {
             nb::arg("hole_delay_ms"), nb::arg("row_delay_ms"), nb::arg("start") = pattern::StartSide::Left,
             nb::arg("apex_hole_id") = -1,
             "Nominal firing time (ms) of each hole, in input order. Rows must be numbered 0, 1, 2... without gaps.");
+
+    nb::module_ hd = m.def_submodule(
+        "_heading", "Underground heading by gas pressure (Hustrulid & Johnson 2008, NIOSH): detonation, explosion and "
+                    "borehole-wall pressures, damage radius and contour spacing.");
+    hd.def("detonation_pressure_mpa", &heading::detonation_pressure_mpa, nb::arg("explosive_density_kg_m3"),
+           nb::arg("vod_km_s"), "Pd = rho D^2 / 4 (HJ p. 7, eq. 1). MPa.");
+    hd.def("explosion_pressure_mpa", &heading::explosion_pressure_mpa, nb::arg("explosive_density_kg_m3"),
+           nb::arg("vod_km_s"), "Pe = rho D^2 / 8 (HJ p. 7, eq. 3). MPa.");
+    nb::class_<heading::WallPressure>(hd, "WallPressure",
+                                      "Wall pressure with co-volume (NaN outside its range) and ideal (MPa); specific "
+                                      "volumes and co-volumes in cm3/g.")
+        .def_ro("pw_mpa", &heading::WallPressure::pw_mpa)
+        .def_ro("pw_ideal_mpa", &heading::WallPressure::pw_ideal_mpa)
+        .def_ro("v_e", &heading::WallPressure::v_e)
+        .def_ro("v_h", &heading::WallPressure::v_h)
+        .def_ro("alpha_e", &heading::WallPressure::alpha_e)
+        .def_ro("alpha_h", &heading::WallPressure::alpha_h)
+        .def_ro("info", &heading::WallPressure::info);
+    hd.def("wall_pressure", &heading::wall_pressure, nb::arg("explosion_pressure_mpa"),
+           nb::arg("explosive_density_kg_m3"), nb::arg("hole_diameter_mm"), nb::arg("charge_diameter_mm"),
+           "Pressure on the borehole wall (HJ pp. 9-10, eqs. 7, 8, 10, 12-13).");
+    nb::class_<heading::DamageRadius>(hd, "DamageRadius", "Damage radius (m), its ratio to the hole radius and info.")
+        .def_ro("rd_m", &heading::DamageRadius::rd_m)
+        .def_ro("rd_over_rh", &heading::DamageRadius::rd_over_rh)
+        .def_ro("info", &heading::DamageRadius::info);
+    hd.def("rd_ash", &heading::rd_ash, nb::arg("hole_diameter_mm"), nb::arg("k_b"), "Rd = K_B rh (HJ p. 11, eq. 17).");
+    hd.def("rd_energy", &heading::rd_energy, nb::arg("hole_diameter_mm"), nb::arg("explosive_density_kg_m3"),
+           nb::arg("weight_strength_anfo"), nb::arg("rock_density_kg_m3"), nb::arg("anfo_density_kg_m3") = 820.0,
+           "Damage radius by energy (HJ p. 11, eq. 19).");
+    hd.def("rd_pressure", &heading::rd_pressure, nb::arg("hole_diameter_mm"), nb::arg("explosive_pressure_mpa"),
+           nb::arg("anfo_pressure_mpa"), nb::arg("rock_density_kg_m3"),
+           "Damage radius by pressure (HJ p. 12, eq. 20).");
+    hd.def("contour_spacing_m", &heading::contour_spacing_m, nb::arg("hole_diameter_mm"), nb::arg("wall_pressure_mpa"),
+           nb::arg("tensile_strength_mpa"), "S = 2 rh (Pw + st) / st (HJ p. 14, eq. 27). m.");
+    hd.def("contour_spacing_max_m", &heading::contour_spacing_max_m, nb::arg("hole_diameter_mm"), nb::arg("ucs_mpa"),
+           nb::arg("tensile_strength_mpa"), "Eq. 27 with Pw = sc (HJ p. 14, eq. 28). m.");
 }
