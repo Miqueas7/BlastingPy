@@ -41,6 +41,21 @@ TEST(HeadingPressure, CoupledChargeGivesExplosionPressure) {
     expect_rel(w.pw_ideal_mpa, 1560, 1e-12);
 }
 
+// ρ = 1500 -> υe = 0,667 < αe = 0,80: la relación de covolumen está fuera de rango, Pw con covolumen es NaN.
+TEST(HeadingPressure, CoVolumeOutOfRangeGivesNaN) {
+    const double pe = hd::explosion_pressure_mpa(1500, 5.0);
+    const auto coupled = hd::wall_pressure(pe, 1500, 38, 38);
+    EXPECT_TRUE(std::isnan(coupled.pw_mpa));
+    expect_rel(coupled.pw_ideal_mpa, pe, 1e-12);
+    const auto decoupled = hd::wall_pressure(pe, 1500, 38, 32);
+    EXPECT_TRUE(decoupled.v_e <= decoupled.alpha_e);
+    EXPECT_TRUE(std::isnan(decoupled.pw_mpa));
+    // Emulsión a 1150 kg/m3: dentro de rango, presión finita y positiva.
+    const auto emulsion = hd::wall_pressure(hd::explosion_pressure_mpa(1150, 5.0), 1150, 45, 38);
+    EXPECT_TRUE(std::isfinite(emulsion.pw_mpa));
+    EXPECT_GT(emulsion.pw_mpa, 0.0);
+}
+
 TEST(HeadingPressure, Rejects) {
     const double nan = std::numeric_limits<double>::quiet_NaN();
     EXPECT_THROW(hd::wall_pressure(1560, 820, 30, 54), std::invalid_argument);

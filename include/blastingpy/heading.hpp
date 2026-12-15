@@ -10,6 +10,8 @@
  * - Covolumen α = 1,1·e^(−0,473·υ) (ecs. 12-13) [PrimaryLaterAuthors: la relación es de Hustrulid (2007) y HJ la
  *   reproduce]. El exponente MULTIPLICA a υ. El texto de la ec. 11 lo muestra dividiendo: es errata; solo
  *   multiplicando sale αh = 0,17 del ejemplo (ANFO 820 kg/m³, dh 54 mm, de 30 mm).
+ * - Rango: α supera a υ cuando υ < ~0,77 cm³/g (ρe > ~1300 kg/m³). Ahí la relación de Hustrulid (2007) está fuera
+ *   de su rango (υ <= α) y wall_pressure devuelve pw_mpa = NaN; pw_ideal_mpa, v_*, alpha_* siguen valiendo.
  * - Errata: HJ imprime αe = 0,56 y Pw = 272 MPa (pp. 9-10); no coinciden con sus propias ecuaciones y no se usan.
  *
  * Las fórmulas se programan en las unidades de HJ (g/cm³, cm³/g, km/s, MPa); las entradas llegan en SI (kg/m³, mm).
@@ -19,6 +21,7 @@
 #pragma once
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -66,7 +69,10 @@ inline WallPressure wall_pressure(double explosion_pressure_mpa, double explosiv
     const double v_h = ratio * ratio * v_e;
     const double alpha_e = 1.1 * std::exp(-0.473 * v_e);
     const double alpha_h = 1.1 * std::exp(-0.473 * v_h);
-    const double pw = explosion_pressure_mpa * (v_e - alpha_e) / (v_h - alpha_h);
+    // Fuera del rango de la relación de covolumen (υ <= α) no hay presión con covolumen: NaN, no un valor negativo.
+    const double pw = (v_e <= alpha_e || v_h <= alpha_h)
+                          ? std::numeric_limits<double>::quiet_NaN()
+                          : explosion_pressure_mpa * (v_e - alpha_e) / (v_h - alpha_h);
     return {pw,
             explosion_pressure_mpa * v_e / v_h,
             v_e,
