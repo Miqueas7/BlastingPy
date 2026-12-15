@@ -103,6 +103,7 @@ if(BLASTINGPY_BUILD_TESTS)
         tests/cpp/test_nearfield_superposition.cpp
         tests/cpp/test_nearfield_monte_carlo.cpp
         tests/cpp/test_heading_pressure.cpp
+        tests/cpp/test_heading_rd.cpp
         tests/cpp/test_pattern_burden.cpp
         tests/cpp/test_pattern_layout.cpp
         tests/cpp/test_pattern_sequence.cpp
