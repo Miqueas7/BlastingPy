@@ -20,12 +20,17 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "blastingpy/method_info.hpp"
+#include "blastingpy/pattern.hpp"
 #include "blastingpy/validation.hpp"
 
 namespace blastingpy::heading {
@@ -142,6 +147,429 @@ inline double contour_spacing_m(double hole_diameter_mm, double wall_pressure_mp
 inline double contour_spacing_max_m(double hole_diameter_mm, double ucs_mpa, double tensile_strength_mpa) {
     validation::require_positive(ucs_mpa, "ucs_mpa");
     return contour_spacing_m(hole_diameter_mm, ucs_mpa, tensile_strength_mpa);
+}
+
+/*
+ * ============================================================================================================
+ * Geometría del frente: section(), polygon_area_m2(), coverage(), layout(). Ninguna fuente da un algoritmo; son
+ * decisiones de diseño (§4.5-4.6 del diseño del frente subterráneo, 15-dic-2026), no fórmulas:
+ * - Polígono normalizado: sin el último punto si repite el primero, sin vértices repetidos ni colineales (un piso
+ *   partido en dos tramos es un solo lado) y antihorario. Piso = el lado horizontal (|Δy| <= 1e-9·escala) en la y
+ *   mínima; la cadena perimetral va de la esquina derecha del piso, subiendo, hasta la izquierda.
+ * - Curva del buffer (paralela hacia adentro a buffer_rd_m de la cadena). Se arma la curva «cruda»: cada lado
+ *   desplazado, con el punto de inglete en las esquinas salientes y un arco alrededor del vértice en las entrantes y
+ *   en los dos extremos de la cadena. Luego se queda lo que dista >= Rd de TODA la cadena y está a y >= lifter_rd_m;
+ *   los bordes de lo que se queda se ubican por bisección. Eso quita los lazos de los polígonos no convexos sin
+ *   calcular intersecciones. Los tramos que quedan se encadenan en orden si uno empieza donde termina el anterior;
+ *   un tramo suelto (una isla en una hornacina de boca angosta) se descarta y la cobertura lo deja ver.
+ *   shortcut: el muestreo es cada Rd/20 en lados y 1e-3 rad en arcos; una franja válida o inválida más corta que eso
+ *   se pierde. Bajar el paso si aparecen secciones con detalles menores que Rd/20.
+ * - Contorno: frente al punto medio de cada par de buffer, en los extremos del buffer y en cada esquina saliente de la
+ *   cadena que gira >= 45° (en la sección rectangular, las dos del techo). rd = la mitad del mayor tramo a sus
+ *   vecinos medido sobre la cadena.
+ * Todo se calcula relativo a la esquina izquierda del piso para no perder precisión con UTM.
+ */
+enum class Shape { Arched, Rectangular };
+enum class Zone { Relief, Cut, Stoping, Buffer, Contour, Lifter };
+// square: índice del cuadrángulo del arranque, −1 fuera del arranque.
+struct FaceHole {
+    int id;
+    Zone zone;
+    int square;
+    double x, y, rd_m;
+    bool charged, fill;
+};
+struct Coverage {
+    double fraction, uncovered_m2;
+    std::vector<pattern::Point> uncovered;
+};
+struct LayoutParams {
+    double buffer_rd_m, buffer_spacing_m, lifter_rd_m, lifter_spacing_m, stoping_rd_m;
+    double contour_spacing_m = validation::unset;  // el arranque se agrega en la tarea 5
+};
+struct FaceLayout {
+    std::vector<FaceHole> holes;
+    double area_m2, coverage, uncovered_m2;
+    std::vector<int> contour_over_ids;
+    bool fill_cap_hit;
+    std::vector<pattern::Point> uncovered;
+};
+
+/// Piso en y = 0, eje en x = 0, antihorario, abierto. Bóveda: dos cuartos de círculo de radio r unidos por un tramo
+/// recto (r = ancho/2 da semicírculo). En la rectangular crown_radius_m no se usa.
+inline std::vector<pattern::Point> section(double width_m, double height_m, double crown_radius_m, Shape shape,
+                                           double resolution_m = 0.05) {
+    validation::require_positive(width_m, "width_m");
+    validation::require_positive(height_m, "height_m");
+    validation::require_positive(resolution_m, "resolution_m");
+    const double w = width_m / 2, h = height_m, r = crown_radius_m;
+    if (shape == Shape::Rectangular) return {{-w, 0}, {w, 0}, {w, h}, {-w, h}};
+    validation::require_positive(r, "crown_radius_m");
+    validation::require(2 * r <= width_m, "crown_radius_m", "must not exceed width_m / 2", r);
+    validation::require(r <= height_m, "crown_radius_m", "must not exceed height_m", r);
+    std::vector<pattern::Point> out{{-w, 0}, {w, 0}};
+    const auto add = [&](double x, double y) {
+        if (std::hypot(x - out.back().x, y - out.back().y) > 1e-12 * width_m) out.push_back({x, y});
+    };
+    add(w, h - r);
+    const int n = std::max(1, static_cast<int>(std::ceil(std::numbers::pi / 2 * r / resolution_m)));
+    for (int q = 0; q < 2; ++q) {
+        const double cx = q == 0 ? w - r : r - w;
+        for (int k = 0; k <= n; ++k) {
+            const double a = std::numbers::pi / 2 * (q + double(k) / n);
+            add(cx + r * std::cos(a), h - r + r * std::sin(a));
+        }
+    }
+    if (std::hypot(out.back().x - out.front().x, out.back().y - out.front().y) <= 1e-12 * width_m) out.pop_back();
+    return out;
+}
+
+namespace detail {
+using pattern::Point;
+
+// Doble del área con signo, relativa al primer vértice (precisión con UTM).
+inline double signed_area2(const std::vector<Point>& p) {
+    double a2 = 0;
+    for (std::size_t i = 1; i + 1 < p.size(); ++i)
+        a2 += (p[i].x - p[0].x) * (p[i + 1].y - p[0].y) - (p[i + 1].x - p[0].x) * (p[i].y - p[0].y);
+    return a2;
+}
+
+inline std::vector<Point> normalized(const std::vector<Point>& outline) {
+    std::vector<Point> poly;
+    for (const auto& p : outline) {
+        validation::require_finite(p.x, "outline x");
+        validation::require_finite(p.y, "outline y");
+        if (poly.empty() || p.x != poly.back().x || p.y != poly.back().y) poly.push_back(p);
+    }
+    if (poly.size() > 1 && poly.front().x == poly.back().x && poly.front().y == poly.back().y) poly.pop_back();
+    // Vértices colineales en un lado recto (sin = 1e-9 y el lado sigue de frente): se quitan.
+    for (bool again = true; again && poly.size() > 3;) {
+        again = false;
+        for (std::size_t i = 0; i < poly.size() && poly.size() > 3; ++i) {
+            const auto& a = poly[(i + poly.size() - 1) % poly.size()];
+            const auto& b = poly[i];
+            const auto& c = poly[(i + 1) % poly.size()];
+            const double ux = b.x - a.x, uy = b.y - a.y, vx = c.x - b.x, vy = c.y - b.y;
+            if (std::fabs(ux * vy - uy * vx) <= 1e-9 * std::hypot(ux, uy) * std::hypot(vx, vy) &&
+                ux * vx + uy * vy > 0) {
+                poly.erase(poly.begin() + static_cast<std::ptrdiff_t>(i));
+                again = true;
+            }
+        }
+    }
+    validation::require(poly.size() >= 3, "outline", "must have at least 3 vertices", double(poly.size()));
+    const double a2 = signed_area2(poly);
+    validation::require(a2 != 0, "outline", "must enclose a non-zero area (area in m2)", a2 / 2);
+    if (a2 < 0) std::reverse(poly.begin(), poly.end());
+    return poly;
+}
+
+inline bool inside(const std::vector<Point>& p, double x, double y) {
+    bool in = false;
+    for (std::size_t i = 0, j = p.size() - 1; i < p.size(); j = i++)
+        if ((p[i].y > y) != (p[j].y > y) && x < p[j].x + (y - p[j].y) * (p[i].x - p[j].x) / (p[i].y - p[j].y))
+            in = !in;
+    return in;
+}
+
+// Polilínea con su longitud acumulada.
+struct Polyline {
+    std::vector<Point> p;
+    std::vector<double> s;
+};
+inline Polyline polyline(const std::vector<Point>& pts, double min_step) {
+    Polyline c;
+    for (const auto& q : pts) {
+        if (!c.p.empty()) {
+            const double l = std::hypot(q.x - c.p.back().x, q.y - c.p.back().y);
+            if (l <= min_step) continue;
+            c.s.push_back(c.s.back() + l);
+        } else {
+            c.s.push_back(0);
+        }
+        c.p.push_back(q);
+    }
+    return c;
+}
+inline Point at(const Polyline& c, double s) {
+    const auto k = std::clamp<std::ptrdiff_t>(std::upper_bound(c.s.begin(), c.s.end(), s) - c.s.begin(), 1,
+                                              static_cast<std::ptrdiff_t>(c.p.size()) - 1);
+    const double t = std::clamp((s - c.s[k - 1]) / (c.s[k] - c.s[k - 1]), 0.0, 1.0);
+    return {c.p[k - 1].x + t * (c.p[k].x - c.p[k - 1].x), c.p[k - 1].y + t * (c.p[k].y - c.p[k - 1].y)};
+}
+// Punto de la polilínea más cercano a q y su posición (longitud acumulada).
+inline std::pair<Point, double> nearest(const Polyline& c, Point q) {
+    double best = INFINITY, s = 0;
+    Point out{};
+    for (std::size_t i = 0; i + 1 < c.p.size(); ++i) {
+        const auto& a = c.p[i];
+        const auto& b = c.p[i + 1];
+        const double dx = b.x - a.x, dy = b.y - a.y;
+        const double t = std::clamp(((q.x - a.x) * dx + (q.y - a.y) * dy) / (dx * dx + dy * dy), 0.0, 1.0);
+        const Point m{a.x + t * dx, a.y + t * dy};
+        const double d = std::hypot(q.x - m.x, q.y - m.y);
+        if (d < best) {
+            best = d;
+            out = m;
+            s = c.s[i] + t * (c.s[i + 1] - c.s[i]);
+        }
+    }
+    return {out, s};
+}
+
+[[noreturn]] inline void too_small(double buffer_rd_m, const std::string& why) {
+    validation::detail::fail("buffer_rd_m", "leaves no buffer curve: the section is too small for buffer_rd_m (" +
+                                                why + ")",
+                             buffer_rd_m);
+}
+
+// Curva del buffer (ver el bloque de arriba). chain en el marco local, piso en y = 0.
+inline std::vector<Point> buffer_curve(const std::vector<Point>& chain, double d, double y_min, double scale) {
+    const double tol = 1e-11 * scale;
+    std::vector<Point> raw;
+    const auto arc = [&](Point c, double a0, double sweep_cw) {
+        const int m = std::max(1, static_cast<int>(std::ceil(sweep_cw / 1e-3)));
+        for (int k = 0; k <= m; ++k) {
+            const double a = a0 - sweep_cw * k / m;
+            raw.push_back({c.x + d * std::cos(a), c.y + d * std::sin(a)});
+        }
+    };
+    const std::size_t ne = chain.size() - 1;
+    std::vector<Point> t(ne);
+    for (std::size_t i = 0; i < ne; ++i) {
+        const double l = std::hypot(chain[i + 1].x - chain[i].x, chain[i + 1].y - chain[i].y);
+        t[i] = {(chain[i + 1].x - chain[i].x) / l, (chain[i + 1].y - chain[i].y) / l};
+    }
+    const auto angle_of_normal = [&](std::size_t i) { return std::atan2(t[i].x, -t[i].y); };  // n = (−ty, tx)
+    arc(chain[0], angle_of_normal(0) + std::numbers::pi / 2, std::numbers::pi / 2);  // de −t a n
+    for (std::size_t i = 1; i < ne; ++i) {
+        const auto& b = chain[i];
+        const double cr = t[i - 1].x * t[i].y - t[i - 1].y * t[i].x, dt = t[i - 1].x * t[i].x + t[i - 1].y * t[i].y;
+        const double turn = std::atan2(cr, dt);
+        if (turn > 0 && 1 + dt > 0.1) {  // saliente: inglete, a d de las dos rectas
+            const double k = d / (1 + dt);
+            raw.push_back({b.x + k * (-t[i - 1].y - t[i].y), b.y + k * (t[i - 1].x + t[i].x)});
+        } else if (turn > 0) {  // saliente en horquilla: el inglete se iría lejos; esa zona no vale de todos modos
+            raw.push_back({b.x - d * t[i - 1].y, b.y + d * t[i - 1].x});
+            raw.push_back({b.x - d * t[i].y, b.y + d * t[i].x});
+        } else {
+            arc(b, angle_of_normal(i - 1), -turn);  // entrante (o recto): arco de n1 a n2
+        }
+    }
+    arc(chain[ne], angle_of_normal(ne - 1), std::numbers::pi / 2);  // de n a t
+
+    const auto ok = [&](Point q) {
+        if (q.y < y_min - tol) return false;
+        for (std::size_t i = 0; i < ne; ++i)
+            if (pattern::detail::segment_distance(q.x, q.y, chain[i].x, chain[i].y, chain[i + 1].x, chain[i + 1].y) <
+                d - tol)
+                return false;
+        return true;
+    };
+    const auto edge = [&](Point good, Point bad) {
+        for (int it = 0; it < 60; ++it) {
+            const Point m{(good.x + bad.x) / 2, (good.y + bad.y) / 2};
+            (ok(m) ? good : bad) = m;
+        }
+        return good;
+    };
+    std::vector<std::vector<Point>> runs;
+    Point prev = raw[0];
+    bool prev_ok = ok(prev);
+    if (prev_ok) runs.push_back({prev});
+    const double step = d / 20;
+    for (std::size_t i = 0; i + 1 < raw.size(); ++i) {
+        const auto& a = raw[i];
+        const auto& b = raw[i + 1];
+        const int m = std::max(1, static_cast<int>(std::ceil(std::hypot(b.x - a.x, b.y - a.y) / step)));
+        for (int j = 1; j <= m; ++j) {
+            const Point q{a.x + (b.x - a.x) * j / m, a.y + (b.y - a.y) * j / m};
+            const bool q_ok = ok(q);
+            if (q_ok && !prev_ok) runs.push_back({edge(q, prev)});
+            if (!q_ok && prev_ok) runs.back().push_back(edge(prev, q));
+            if (q_ok) runs.back().push_back(q);
+            prev = q;
+            prev_ok = q_ok;
+        }
+    }
+    if (runs.empty()) return {};
+    // Encadenar: un tramo sigue al anterior si empieza donde aquel termina (el cruce de un lazo quitado).
+    std::vector<Point> curve = runs[0];
+    for (std::size_t r = 1; r < runs.size(); ++r)
+        if (std::hypot(runs[r].front().x - curve.back().x, runs[r].front().y - curve.back().y) <= 1e-6 * scale)
+            curve.insert(curve.end(), runs[r].begin() + 1, runs[r].end());
+    return curve;
+}
+}  // namespace detail
+
+inline double polygon_area_m2(const std::vector<pattern::Point>& outline) {
+    return std::fabs(detail::signed_area2(outline)) / 2;
+}
+
+/// Grilla de paso resolution_m en la caja del polígono (centros de celda); cubierto = dentro de algún círculo con
+/// rd > 0. uncovered_m2 = (1 − fraction)·área.
+inline Coverage coverage(const std::vector<pattern::Point>& outline, const std::vector<FaceHole>& holes,
+                         double resolution_m = 0.02) {
+    validation::require_positive(resolution_m, "resolution_m");
+    for (const auto& h : holes) {
+        validation::require_finite(h.x, "holes x");
+        validation::require_finite(h.y, "holes y");
+        validation::require_non_negative(h.rd_m, "holes rd_m");
+    }
+    auto poly = detail::normalized(outline);
+    double x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
+    for (const auto& p : poly) {
+        x0 = std::min(x0, p.x), y0 = std::min(y0, p.y), x1 = std::max(x1, p.x), y1 = std::max(y1, p.y);
+    }
+    for (auto& p : poly) p = {p.x - x0, p.y - y0};
+    const double nx = std::ceil((x1 - x0) / resolution_m), ny = std::ceil((y1 - y0) / resolution_m);
+    if (nx * ny > 1e8)
+        throw std::invalid_argument("Domain error [BlastingPy]: parameter 'resolution_m' gives too fine a grid: about " +
+                                    validation::detail::num(nx * ny) +
+                                    " points, over the limit of 100000000; check units (mm vs m?)");
+    std::vector<FaceHole> circles;
+    for (const auto& h : holes)
+        if (h.rd_m > 0) circles.push_back({h.id, h.zone, h.square, h.x - x0, h.y - y0, h.rd_m, h.charged, h.fill});
+    long long in = 0, covered = 0;
+    Coverage out{0, 0, {}};
+    for (long long i = 0; i < static_cast<long long>(nx); ++i)
+        for (long long j = 0; j < static_cast<long long>(ny); ++j) {
+            const double x = (i + 0.5) * resolution_m, y = (j + 0.5) * resolution_m;
+            if (!detail::inside(poly, x, y)) continue;
+            ++in;
+            const bool hit = std::any_of(circles.begin(), circles.end(), [&](const FaceHole& c) {
+                return (x - c.x) * (x - c.x) + (y - c.y) * (y - c.y) <= c.rd_m * c.rd_m;
+            });
+            if (hit)
+                ++covered;
+            else
+                out.uncovered.push_back({x0 + x, y0 + y});
+        }
+    validation::require(in > 0, "resolution_m", "is too coarse: no grid point falls inside the outline", resolution_m);
+    out.fraction = double(covered) / double(in);
+    out.uncovered_m2 = (1 - out.fraction) * polygon_area_m2(poly);
+    return out;
+}
+
+/// Buffer, contorno y arrastres (la tarea 5 agrega arranque y ayudas). Ids por zona y, dentro de cada una, por
+/// ángulo antihorario desde +x alrededor del centroide (los arrastres, de izquierda a derecha).
+inline FaceLayout layout(const std::vector<pattern::Point>& outline, const LayoutParams& p) {
+    using pattern::Point;
+    validation::require_positive(p.buffer_rd_m, "buffer_rd_m");
+    validation::require_positive(p.buffer_spacing_m, "buffer_spacing_m");
+    validation::require_positive(p.lifter_rd_m, "lifter_rd_m");
+    validation::require_positive(p.lifter_spacing_m, "lifter_spacing_m");
+    validation::require_positive(p.stoping_rd_m, "stoping_rd_m");
+    if (!std::isnan(p.contour_spacing_m)) validation::require_positive(p.contour_spacing_m, "contour_spacing_m");
+    validation::require(p.buffer_spacing_m <= 2 * p.buffer_rd_m, "buffer_spacing_m",
+                        "must not exceed 2 * buffer_rd_m (the damage circles would not touch)", p.buffer_spacing_m);
+    validation::require(p.lifter_spacing_m <= 2 * p.lifter_rd_m, "lifter_spacing_m",
+                        "must not exceed 2 * lifter_rd_m (the damage circles would not touch)", p.lifter_spacing_m);
+
+    const auto poly = detail::normalized(outline);
+    const std::size_t n = poly.size();
+    double ymin = INFINITY, x0 = INFINITY, x1 = -INFINITY, ymax = -INFINITY;
+    for (const auto& q : poly) {
+        ymin = std::min(ymin, q.y - poly[0].y), ymax = std::max(ymax, q.y - poly[0].y);
+        x0 = std::min(x0, q.x - poly[0].x), x1 = std::max(x1, q.x - poly[0].x);
+    }
+    const double scale = std::max(x1 - x0, ymax - ymin), tol = 1e-9 * scale;
+    std::size_t f = n;
+    for (std::size_t i = 0; i < n && f == n; ++i) {
+        const double ya = poly[i].y - poly[0].y, yb = poly[(i + 1) % n].y - poly[0].y;
+        if (std::fabs(yb - ya) <= tol && std::fabs(ya - ymin) <= tol && std::fabs(yb - ymin) <= tol) f = i;
+    }
+    if (f == n)
+        throw std::invalid_argument(
+            "Domain error [BlastingPy]: parameter 'outline' has no horizontal floor: its lowest side must be horizontal "
+            "(rotated DXF or inclined floor?)");
+
+    // Marco local: origen en la esquina izquierda del piso; cadena de la esquina derecha a la izquierda.
+    const Point o = poly[f];
+    std::vector<Point> local, chain;
+    for (const auto& q : poly) local.push_back({q.x - o.x, q.y - o.y});
+    for (std::size_t k = 1; k <= n; ++k) chain.push_back(local[(f + k) % n]);
+    chain.front().y = chain.back().y = 0;
+    const double floor_w = chain.front().x;
+    if (floor_w < 2 * p.buffer_rd_m)
+        detail::too_small(p.buffer_rd_m, "floor width " + validation::detail::num(floor_w) + " m < 2 * buffer_rd_m");
+
+    const auto curve =
+        detail::polyline(detail::buffer_curve(chain, p.buffer_rd_m, p.lifter_rd_m, scale), 1e-12 * scale);
+    if (curve.p.size() < 2 || curve.s.back() <= tol)
+        detail::too_small(p.buffer_rd_m, "no curve at buffer_rd_m inside the section above lifter_rd_m");
+    const double len = curve.s.back();
+
+    struct Local {
+        Zone zone;
+        Point q;
+        double rd, key, gap;  // key: orden en la zona; gap: mayor tramo a un vecino (contorno)
+    };
+    double a2 = 0, cx = 0, cy = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto& u = local[i];
+        const auto& v = local[(i + 1) % n];
+        const double c = u.x * v.y - v.x * u.y;
+        a2 += c, cx += (u.x + v.x) * c, cy += (u.y + v.y) * c;
+    }
+    cx /= 3 * a2, cy /= 3 * a2;
+    const auto angle = [&](Point q) {
+        const double a = std::atan2(q.y - cy, q.x - cx);
+        return a < 0 ? a + 2 * std::numbers::pi : a;
+    };
+    std::vector<Local> out;
+
+    // Buffer: ⌈L/S⌉ + 1 repartidos por igual, con los dos extremos.
+    const int nb = static_cast<int>(std::ceil(len / p.buffer_spacing_m - 1e-9)) + 1;
+    std::vector<double> sb;
+    for (int k = 0; k < nb; ++k) {
+        sb.push_back(len * k / (nb - 1));
+        const Point q = detail::at(curve, sb.back());
+        out.push_back({Zone::Buffer, q, p.buffer_rd_m, angle(q), 0});
+    }
+
+    // Contorno: frente a cada punto medio, a cada extremo y en las esquinas salientes de >= 45°.
+    const auto ch = detail::polyline(chain, 0);
+    std::vector<std::pair<Point, double>> cont;
+    for (int k = 0; k + 1 < nb; ++k) cont.push_back(detail::nearest(ch, detail::at(curve, (sb[k] + sb[k + 1]) / 2)));
+    cont.push_back(detail::nearest(ch, curve.p.front()));
+    cont.push_back(detail::nearest(ch, curve.p.back()));
+    for (std::size_t i = 1; i + 1 < ch.p.size(); ++i) {
+        const auto &a = ch.p[i - 1], &b = ch.p[i], &c = ch.p[i + 1];
+        const double ux = b.x - a.x, uy = b.y - a.y, vx = c.x - b.x, vy = c.y - b.y;
+        if (std::atan2(ux * vy - uy * vx, ux * vx + uy * vy) >= std::numbers::pi / 4 - 1e-9)
+            cont.push_back({b, ch.s[i]});
+    }
+    std::sort(cont.begin(), cont.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    for (std::size_t i = 0; i < cont.size(); ++i) {
+        const double g = std::max(i > 0 ? cont[i].second - cont[i - 1].second : 0.0,
+                                  i + 1 < cont.size() ? cont[i + 1].second - cont[i].second : 0.0);
+        out.push_back({Zone::Contour, cont[i].first, g / 2, angle(cont[i].first), g});
+    }
+
+    // Arrastres: de esquina a esquina del piso.
+    const int nl = static_cast<int>(std::ceil(floor_w / p.lifter_spacing_m - 1e-9)) + 1;
+    for (int k = 0; k < nl; ++k) {
+        const double x = floor_w * k / (nl - 1);
+        out.push_back({Zone::Lifter, {x, 0}, p.lifter_rd_m, x, 0});
+    }
+
+    std::stable_sort(out.begin(), out.end(), [](const Local& a, const Local& b) {
+        return a.zone != b.zone ? a.zone < b.zone : a.key < b.key;
+    });
+    FaceLayout lay{{}, polygon_area_m2(poly), 0, 0, {}, false, {}};
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const int id = static_cast<int>(i) + 1;
+        lay.holes.push_back({id, out[i].zone, -1, o.x + out[i].q.x, o.y + out[i].q.y, out[i].rd, true, false});
+        if (out[i].zone == Zone::Contour && !std::isnan(p.contour_spacing_m) && out[i].gap > p.contour_spacing_m)
+            lay.contour_over_ids.push_back(id);
+    }
+    auto cov = coverage(poly, lay.holes);
+    lay.coverage = cov.fraction;
+    lay.uncovered_m2 = cov.uncovered_m2;
+    lay.uncovered = std::move(cov.uncovered);
+    return lay;
 }
 
 }  // namespace blastingpy::heading
