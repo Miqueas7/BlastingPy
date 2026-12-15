@@ -91,6 +91,8 @@ def damage_radius_methods(*, hole_diameter_mm: float, rock_density_kg_m3: float,
         absent = [k for k, v in needs.items() if v is None]
         return f"needs {', '.join(absent)}" if absent else None
 
+    _hd._require_hole_diameter(hole_diameter_mm)  # la tabla valida lo común aunque falte el dato de un método
+    _hd._require_rock_density(rock_density_kg_m3)
     rows = {
         "ash": missing(k_b=k_b) or _hd.rd_ash(hole_diameter_mm, k_b),
         "energy": missing(explosive_density_kg_m3=explosive_density_kg_m3, weight_strength_anfo=weight_strength_anfo)
@@ -99,8 +101,6 @@ def damage_radius_methods(*, hole_diameter_mm: float, rock_density_kg_m3: float,
         "pressure": missing(explosive_pressure_mpa=explosive_pressure_mpa, anfo_pressure_mpa=anfo_pressure_mpa)
         or _hd.rd_pressure(hole_diameter_mm, explosive_pressure_mpa, anfo_pressure_mpa, rock_density_kg_m3),
     }
-    # Con k_b faltante el rock_density no se valida en ash; se valida siempre aquí para que 2.65 falle con cualquier método.
-    _hd.rd_pressure(hole_diameter_mm, 1.0, 1.0, rock_density_kg_m3)
     return pd.DataFrame([_row(rows[m]) for m in DAMAGE_RADIUS_METHODS],
                         index=pd.Index(DAMAGE_RADIUS_METHODS, name="method"))
 

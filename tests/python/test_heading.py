@@ -91,6 +91,18 @@ def test_contour_crushing_warns():
         heading.contour_spacing(hole_diameter_mm=54, tensile_strength_mpa=10, wall_pressure_mpa=pw, ucs_mpa=200)
 
 
+def test_damage_radius_validates_common_inputs_names_them():
+    with pytest.raises(ValueError, match="rock_density_kg_m3"):
+        heading.damage_radius_methods(hole_diameter_mm=38, rock_density_kg_m3=2.65)
+    with pytest.raises(ValueError, match="hole_diameter_mm"):
+        heading.damage_radius_methods(hole_diameter_mm=0, rock_density_kg_m3=2650)
+
+
+def test_contour_spacing_rejects_nan_wall_pressure():
+    with pytest.raises(ValueError, match="wall_pressure_mpa"):
+        heading.contour_spacing(hole_diameter_mm=54, tensile_strength_mpa=10, wall_pressure_mpa=float("nan"))
+
+
 def test_contour_needs_a_pressure():
     with pytest.raises(ValueError, match="wall_pressure_mpa"):
         heading.contour_spacing(hole_diameter_mm=54, tensile_strength_mpa=10)

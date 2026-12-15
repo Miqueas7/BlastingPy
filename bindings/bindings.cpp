@@ -524,6 +524,12 @@ NB_MODULE(_blastingpy_core, m) {
     hd.def("rd_pressure", &heading::rd_pressure, nb::arg("hole_diameter_mm"), nb::arg("explosive_pressure_mpa"),
            nb::arg("anfo_pressure_mpa"), nb::arg("rock_density_kg_m3"),
            "Damage radius by pressure (HJ p. 12, eq. 20).");
+    hd.def(
+        "_require_rock_density", [](double v) { heading::detail::require_rock_density(v, "rock_density_kg_m3"); },
+        nb::arg("value"), "Raises ValueError unless the rock density is within [1000, 6000] kg/m3.");
+    hd.def(
+        "_require_hole_diameter", [](double v) { validation::require_positive(v, "hole_diameter_mm"); },
+        nb::arg("value"), "Raises ValueError unless the hole diameter is finite and > 0.");
     hd.def("contour_spacing_m", &heading::contour_spacing_m, nb::arg("hole_diameter_mm"), nb::arg("wall_pressure_mpa"),
            nb::arg("tensile_strength_mpa"), "S = 2 rh (Pw + st) / st (HJ p. 14, eq. 27). m.");
     hd.def("contour_spacing_max_m", &heading::contour_spacing_max_m, nb::arg("hole_diameter_mm"), nb::arg("ucs_mpa"),
