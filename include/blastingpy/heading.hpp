@@ -170,12 +170,15 @@ inline double contour_spacing_max_m(double hole_diameter_mm, double ucs_mpa, dou
  * - Contorno: frente al punto medio de cada par de buffer, en los extremos del buffer y en cada esquina saliente de la
  *   cadena que gira >= 45° (en la sección rectangular, las dos del techo); las proyecciones repetidas se juntan. rd = la
  *   mitad de la mayor distancia en línea recta a sus vecinos (ordenados sobre la cadena).
- * - Arranque: cuadrángulo i de lado a_i (estrictamente creciente), girado i·45°, rd = a_i/√2; alivio en el centro con
- *   rd = 0 y sin carga. Un taladro fuera del polígono lanza.
+ * - Arranque: cuadrángulo i de lado a_i (estrictamente creciente), girado i·45°; alivio en el centro con rd = 0 y
+ *   sin carga. Un taladro fuera del polígono lanza. rd = min(a_i/√2, Rd de las ayudas) (fallo R11): todos los
+ *   taladros cargados tienen el mismo diámetro, así que el alcance de uno del arranque es del orden del Rd de las
+ *   ayudas; a_i/√2 lo exagera y la cobertura daría por cubierta roca que no lo está.
  * - Ayudas: red triangular de lado √3·Rd desde el centro del arranque (sin arranque, el centroide); se queda el punto
  *   dentro del polígono, a >= Rd de la cadena, fuera de los círculos de buffer, contorno y arrastres y fuera del último
  *   cuadrado. Relleno: en el punto sin cubrir más lejano de todo taladro, empujado sobre la normal a Rd de la cadena si
- *   está más cerca, hasta fill_cap. Un punto que ninguna ayuda válida cubre (rincón de una hornacina) queda sin cubrir.
+ *   está más cerca, hasta fill_cap. Un punto que ninguna ayuda válida cubre (rincón de una hornacina) o cuya ayuda
+ *   caería dentro del último cuadrado del arranque queda sin cubrir, y la cobertura lo muestra.
  * Todo se calcula relativo a la esquina izquierda del piso para no perder precisión con UTM.
  */
 enum class Shape { Arched, Rectangular };
@@ -526,14 +529,17 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
                         "must not exceed 2 * lifter_rd_m (the damage circles would not touch)", p.lifter_spacing_m);
     validation::require(p.fill_cap >= 0, "fill_cap", "must not be negative", p.fill_cap);
     if (p.cut) {
-        validation::require_finite(p.cut->center.x, "cut center x");
-        validation::require_finite(p.cut->center.y, "cut center y");
-        validation::require_positive(p.cut->relief_diameter_mm, "relief_diameter_mm");
-        const auto& sq = p.cut->squares_m;
-        validation::require(!sq.empty(), "squares_m", "must have at least one square", 0);
-        for (std::size_t i = 0; i < sq.size(); ++i) {
-            validation::require_positive(sq[i], "squares_m");
-            if (i > 0) validation::require(sq[i] > sq[i - 1], "squares_m", "must be strictly increasing", sq[i]);
+        const auto& c = *p.cut;
+        validation::require(std::isfinite(c.center.x), "cut", "center x must be a finite number", c.center.x);
+        validation::require(std::isfinite(c.center.y), "cut", "center y must be a finite number", c.center.y);
+        validation::require(c.relief_diameter_mm > 0, "cut", "relief_diameter_mm must be positive",
+                            c.relief_diameter_mm);
+        validation::require(!c.squares_m.empty(), "cut", "squares_m must have at least one square", 0);
+        for (std::size_t i = 0; i < c.squares_m.size(); ++i) {
+            validation::require(c.squares_m[i] > 0, "cut", "squares_m must be positive", c.squares_m[i]);
+            if (i > 0)
+                validation::require(c.squares_m[i] > c.squares_m[i - 1], "cut", "squares_m must be strictly increasing",
+                                    c.squares_m[i]);
         }
     }
 
@@ -650,7 +656,7 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
                                                  " does not fit in the section (squares_m[" + std::to_string(i) +
                                                  "] in m)",
                                              sq[i]);
-                out.push_back({Zone::Cut, q, r, 8.0 * double(i) + a, 0, static_cast<int>(i)});
+                out.push_back({Zone::Cut, q, std::min(r, p.stoping_rd_m), 8.0 * double(i) + a, 0, static_cast<int>(i)});
             }
     }
 
@@ -706,7 +712,7 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
         }
         // Si ningún lugar válido cubre el punto, queda sin cubrir (lo muestra la cobertura) y no se rompe la regla.
         const bool ok = detail::inside(local, q.x, q.y) && chain_dist(q) >= rs - 1e-12 * scale &&
-                        dist(q, open[target]) <= rs;
+                        dist(q, open[target]) <= rs && !in_last_square(q);
         if (ok) out.push_back({Zone::Stoping, q, rs, angle(q), 0, -1, true}), ++added;
         std::size_t w = 0;
         for (std::size_t k = 0; k < open.size(); ++k) {

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
-#include <iostream>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -335,7 +334,7 @@ TEST(HeadingLayout, CutGeometry) {
         ASSERT_LT(h.square, 4);
         const double a = p.cut->squares_m[h.square];
         EXPECT_NEAR(std::hypot(h.x - 0.0, h.y - 1.4), a / std::sqrt(2.0), 1e-9) << h.id;
-        EXPECT_NEAR(h.rd_m, a / std::sqrt(2.0), 1e-12);
+        EXPECT_NEAR(h.rd_m, std::min(a / std::sqrt(2.0), p.stoping_rd_m), 1e-12);  // R11
         EXPECT_TRUE(h.charged);
         // Cuadrado 0 con lados paralelos a los ejes (esquinas a 45° + k·90°); cada uno girado 45° más.
         const double ang = std::atan2(h.y - 1.4, h.x) - std::numbers::pi / 4 * (1 + h.square);
@@ -379,11 +378,13 @@ TEST(HeadingLayout, PaperDriftIsFullyCovered) {
         EXPECT_LE(int(lay.holes[i].zone), int(lay.holes[i + 1].zone));
     for (const auto& h : lay.holes) EXPECT_TRUE(inside_or_on(poly, h.x, h.y)) << h.id;
     expect_separated(lay);
-    std::cout << "[ info ] relief " << of_zone(lay, Zone::Relief).size() << " cut " << of_zone(lay, Zone::Cut).size()
-              << " stoping " << of_zone(lay, Zone::Stoping).size() << " (fill "
-              << std::count_if(lay.holes.begin(), lay.holes.end(), [](const auto& h) { return h.fill; }) << ") buffer "
-              << of_zone(lay, Zone::Buffer).size() << " contour " << of_zone(lay, Zone::Contour).size() << " lifter "
-              << of_zone(lay, Zone::Lifter).size() << " coverage " << lay.coverage << "\n";
+    // R11: el arranque no cubre más que una ayuda, así que el relleno tiene trabajo; esas ayudas van marcadas.
+    const auto stoping = of_zone(lay, Zone::Stoping);
+    const auto fills = std::count_if(lay.holes.begin(), lay.holes.end(), [](const auto& h) { return h.fill; });
+    EXPECT_GE(fills, 1);
+    EXPECT_LT(fills, static_cast<std::ptrdiff_t>(stoping.size()));  // también hay ayudas de la red
+    for (const auto& h : lay.holes)
+        if (h.fill) EXPECT_EQ(h.zone, Zone::Stoping) << h.id;
 }
 
 TEST(HeadingLayout, StopingKeepsAwayFromWalls) {
