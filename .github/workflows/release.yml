@@ -14,10 +14,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      # 3.x: cp314 sale por defecto; la configuración (versiones, pruebas de cada rueda) está en pyproject.toml
-      - uses: pypa/cibuildwheel@v3.4.1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v7
+      # 4.x: cp315 sale por defecto; la configuración (versiones, pruebas de cada rueda) está en pyproject.toml
+      - uses: pypa/cibuildwheel@v4.4.0
+      - uses: actions/upload-artifact@v7
         with:
           name: wheels-${{ matrix.os }}
           path: wheelhouse/*.whl
@@ -26,9 +26,9 @@ jobs:
     name: Source distribution
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: pipx run build --sdist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdist
           path: dist/*.tar.gz
@@ -43,7 +43,7 @@ jobs:
     permissions:
       id-token: write   # trusted publishing (sin token en secrets)
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
