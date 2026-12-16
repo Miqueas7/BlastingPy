@@ -516,10 +516,10 @@ def to_dxf(holes: pd.DataFrame, path, *, outline=None, text_height_m: float = 0.
     Layers ``SECCION`` (``outline``, default ``holes.attrs["outline"]``, closed), one per zone (``ALIVIO``,
     ``ARRANQUE``, ``AYUDAS``, ``BUFFER``, ``CONTORNO``, ``ARRASTRES``) with a circle of ``diameter_mm`` per hole,
     ``TEXTO`` (``"id / t s"``, or only the id without a sequence), ``AMARRE`` (only with ``delay_s``: one open
-    polyline per zone and delay with more than one hole, joining them by angle around ``attrs["cut_center"]``) and
-    ``DANO`` (with ``damage_circles``: a circle of radius ``rd_m`` per hole with rd > 0). ``layer_names`` renames them:
-    keys ``section``, the names in :data:`ZONES`, ``text``, ``tie`` and ``damage``; an unknown key or an invalid DXF
-    layer name raises ValueError.
+    polyline per zone and delay with more than one hole, joining them by angle around ``attrs["cut_center"]``,
+    counter-clockwise from straight down, so the chain opens at the floor) and ``DANO`` (with ``damage_circles``: a
+    circle of radius ``rd_m`` per hole with rd > 0). ``layer_names`` renames them: keys ``section``, the names in
+    :data:`ZONES`, ``text``, ``tie`` and ``damage``; an unknown key or an invalid DXF layer name raises ValueError.
     """
     from .io import _require_ezdxf
     ezdxf = _require_ezdxf()
@@ -561,7 +561,8 @@ def to_dxf(holes: pd.DataFrame, path, *, outline=None, text_height_m: float = 0.
         c = np.asarray(holes.attrs["cut_center"], dtype=float)
         for _, g in holes[holes["delay_s"].notna()].groupby(["zone", "delay_s"]):
             if len(g) > 1:
-                ang = np.arctan2(g["y_m"] - c[1], g["x_m"] - c[0])
+                # counter-clockwise from straight down: the open end of the chain is at the floor
+                ang = (np.arctan2(g["y_m"] - c[1], g["x_m"] - c[0]) + np.pi / 2) % (2 * np.pi)
                 g = g.iloc[np.lexsort((g["hole_id"].to_numpy(), np.round(ang.to_numpy(), 9)))]
                 msp.add_lwpolyline(list(zip(g["x_m"], g["y_m"])), dxfattribs={"layer": names["tie"]})
     _dxf.finish(doc, msp, path)

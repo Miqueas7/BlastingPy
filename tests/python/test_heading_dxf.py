@@ -60,6 +60,22 @@ def test_heading_dxf_tie_only_with_sequence(face, tmp_path):
     assert not any(t.dxf.text.endswith("nan s") for t in msp.query("TEXT"))
 
 
+def test_heading_dxf_tie_opens_at_the_floor(face, tmp_path):
+    seq = heading.sequence(face, delays_s=DELAYS)
+    f = tmp_path / "amarre.dxf"
+    heading.to_dxf(seq, f)
+    buffer = seq[seq["zone"] == "buffer"]
+    ties = [np.array(p.get_points("xy")) for p in _read(f).query('LWPOLYLINE[layer=="AMARRE"]')]
+    tie = next(t for t in ties if len(t) == len(buffer))
+    # From the lowest right-hand hole, up the right wall, over the crown and down to the lowest left-hand one: the
+    # open gap is at the floor, so no segment jumps across the face.
+    c = seq.attrs["cut_center"]
+    ang = (np.arctan2(tie[:, 1] - c[1], tie[:, 0] - c[0]) + np.pi / 2) % (2 * np.pi)
+    assert (np.diff(ang) > 0).all()
+    assert tie[0, 0] > 0 > tie[-1, 0] and tie[0, 1] == pytest.approx(buffer["y_m"].min())
+    assert np.hypot(*np.diff(tie, axis=0).T).max() <= PAPER["buffer_spacing_m"] + 1e-9
+
+
 def test_heading_dxf_layer_names(face, tmp_path):
     f = tmp_path / "capas.dxf"
     heading.to_dxf(face, f, layer_names={"section": "SEC", "cut": "CUT"})
