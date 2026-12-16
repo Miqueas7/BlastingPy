@@ -1,4 +1,4 @@
-"""The two standard charts: the site law regression and the events against a standard's limit.
+"""The standard charts: the site law regression, the events against a standard's limit, a record and a drift face.
 
 matplotlib is an optional dependency (``pip install blastingpy[viz]``); it is imported when a function is called.
 The functions draw on ``ax`` or create a figure when ``ax`` is None; they never call ``plt.show()``.
@@ -14,7 +14,7 @@ import pandas as pd
 from . import criteria
 from .attenuation import Law
 
-__all__ = ["plot_site_law", "plot_compliance", "plot_record"]
+__all__ = ["plot_site_law", "plot_compliance", "plot_record", "plot_heading"]
 
 _LABELS = {Law.SquareRoot: "m/kg^0.5", Law.CubeRoot: "m/kg^(1/3)"}
 _COLORS = {"complies": "tab:green", "exceeds": "tab:red", "indeterminate": "tab:orange", "not_comparable": "tab:gray"}
@@ -196,3 +196,45 @@ def plot_record(record, *, fig=None):
     axes[-1].set_xlabel("Time (s)")
     fig.tight_layout()
     return fig
+
+
+_ZONE_COLORS = {"relief": "black", "cut": "tab:red", "stoping": "tab:blue", "buffer": "tab:green",
+                "contour": "tab:purple", "lifter": "tab:orange"}
+
+
+def plot_heading(holes, ax=None, *, damage_circles=True):
+    """A drift face from :func:`blastingpy.heading.layout`: the outline (``attrs["outline"]``, closed), the holes by
+    zone (relief larger), an unfilled circle of ``rd_m`` per hole when ``damage_circles`` (none on relief holes) and
+    the last cut square dashed (``attrs["cut_square"]``, if any). Equal axes in m; returns the Axes.
+    """
+    missing = [c for c in ("zone", "x_m", "y_m", "rd_m") if c not in getattr(holes, "columns", ())]
+    outline = getattr(holes, "attrs", {}).get("outline")
+    if missing or outline is None:
+        raise ValueError("Domain error [BlastingPy]: parameter 'holes' must be the DataFrame returned by "
+                         f"heading.layout(): attrs['outline'] {'present' if outline is not None else 'missing'}, "
+                         f"missing columns: {missing}")
+    ax = _axes(ax)
+    from matplotlib.patches import Circle
+
+    def closed(p):
+        p = np.asarray(p, dtype=float)
+        return np.vstack([p, p[:1]])
+
+    o = closed(outline)
+    ax.plot(o[:, 0], o[:, 1], color="black", linewidth=1.2)
+    for zone, color in _ZONE_COLORS.items():
+        z = holes[holes["zone"] == zone]
+        if len(z):
+            ax.scatter(z["x_m"], z["y_m"], s=60 if zone == "relief" else 18, color=color, label=zone, zorder=3)
+            if damage_circles and zone != "relief":
+                for x, y, r in zip(z["x_m"], z["y_m"], z["rd_m"]):
+                    if r > 0:
+                        ax.add_patch(Circle((x, y), r, fill=False, color=color, linewidth=0.6, alpha=0.5))
+    square = holes.attrs.get("cut_square")
+    if square is not None:
+        q = closed(square)
+        ax.plot(q[:, 0], q[:, 1], color="tab:red", linestyle="--", linewidth=1)
+    ax.set_aspect("equal")
+    ax.set(xlabel="x (m)", ylabel="y (m)", title="Drift face")
+    ax.legend()
+    return ax
