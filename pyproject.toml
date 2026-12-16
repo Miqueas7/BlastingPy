@@ -6,7 +6,7 @@ build-backend = "scikit_build_core.build"
 name = "blastingpy"
 dynamic = ["readme"]
 version = "0.3.0"
-description = "Blast vibration, airblast, flyrock and near-field analysis for mining. C++ core, Python API"
+description = "Blast vibration, airblast, flyrock, near-field analysis and underground drift face design for mining. C++ core, Python API"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
