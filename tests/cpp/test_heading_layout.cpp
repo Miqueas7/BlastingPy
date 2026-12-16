@@ -228,6 +228,24 @@ TEST(HeadingLayout, NearlyFlatFloorStillWorks) {
     EXPECT_EQ(of_zone(lay, Zone::Lifter).size(), 5u);
 }
 
+// M3: piso con tolerancia max(1e-6·escala, 5 mm). Inclinado 2 mm pasa y los arrastres van a la y mínima; un piso de
+// tres vértices a ±2 mm es un solo piso de esquina a esquina; inclinado 2 cm se sigue rechazando.
+TEST(HeadingLayout, FloorToleranceIsFiveMillimetres) {
+    for (double tilt : {0.002, -0.002}) {
+        const std::vector<Point> poly{{-2.25, 0}, {2.25, tilt}, {2.25, 4}, {-2.25, 4}};
+        const auto lifters = of_zone(hd::layout(poly, paper_params()), Zone::Lifter);
+        ASSERT_EQ(lifters.size(), 5u) << tilt;
+        for (const auto& h : lifters) EXPECT_DOUBLE_EQ(h.y, std::min(0.0, tilt)) << tilt;
+    }
+    const std::vector<Point> three{{-2.25, 0}, {0.0, 0.002}, {2.25, 0.001}, {2.25, 4}, {-2.25, 4}};
+    const auto lifters = of_zone(hd::layout(three, paper_params()), Zone::Lifter);
+    ASSERT_EQ(lifters.size(), 5u);
+    EXPECT_NEAR(lifters.front().x, -2.25, 1e-12);
+    EXPECT_NEAR(lifters.back().x, 2.25, 1e-12);
+    const std::vector<Point> tilted{{-2.25, 0}, {2.25, 0.02}, {2.25, 4}, {-2.25, 4}};
+    expect_throws_with([&] { hd::layout(tilted, paper_params()); }, "horizontal floor");
+}
+
 TEST(HeadingLayout, IdsByZoneAndAngle) {
     const auto lay = hd::layout(hd::section(4.5, 4.0, 2.25, hd::Shape::Arched), paper_params());
     for (std::size_t i = 0; i < lay.holes.size(); ++i) EXPECT_EQ(lay.holes[i].id, int(i) + 1);

@@ -569,22 +569,30 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
             throw std::invalid_argument("Domain error [BlastingPy]: parameter '" + std::string(name) +
                                         "' gives too fine a grid: about " + validation::detail::num(box / cell) +
                                         " points, over the limit of 100000000; check units (mm vs m?)");
-    const double scale = std::max(x1 - x0, ymax - ymin), tol = 1e-6 * scale;  // un piso digitalizado a mano pasa
+    const double scale = std::max(x1 - x0, ymax - ymin), tol = 1e-6 * scale;
+    // Piso: vértices a <= max(1e-6·escala, 5 mm) de la y mínima (un piso digitalizado a mano pasa, fallo M3). Los
+    // vértices seguidos que cumplen son un solo piso, de f (izquierda) a e (derecha).
+    const double floor_tol = std::max(tol, 5e-3);
+    const auto on_floor = [&](std::size_t i) { return std::fabs(poly[i % n].y - poly[0].y - ymin) <= floor_tol; };
     std::size_t f = n;
-    for (std::size_t i = 0; i < n && f == n; ++i) {
-        const double ya = poly[i].y - poly[0].y, yb = poly[(i + 1) % n].y - poly[0].y;
-        if (std::fabs(yb - ya) <= tol && std::fabs(ya - ymin) <= tol && std::fabs(yb - ymin) <= tol) f = i;
+    for (std::size_t i = 0; i < n && f == n; ++i)
+        if (on_floor(i) && on_floor(i + 1)) f = i;
+    std::size_t nf = 1;  // lados del piso
+    if (f < n) {
+        while (nf < n && on_floor(f + nf + 1)) ++nf;
+        while (nf < n && on_floor(f + n - 1)) f = (f + n - 1) % n, ++nf;
     }
-    if (f == n)
+    if (f == n || nf >= n - 1)
         throw std::invalid_argument(
             "Domain error [BlastingPy]: parameter 'outline' has no horizontal floor: its lowest side must be horizontal "
             "(rotated DXF or inclined floor?)");
 
-    // Marco local: origen en la esquina izquierda del piso; cadena de la esquina derecha a la izquierda.
-    const Point o = poly[f];
+    // Marco local: origen en la esquina izquierda del piso, a la y mínima (solo para los arrastres: el contorno queda
+    // como lo dio el usuario); cadena de la esquina derecha a la izquierda.
+    const Point o{poly[f].x, poly[f].y + (ymin - (poly[f].y - poly[0].y))};
     std::vector<Point> local, chain;
     for (const auto& q : poly) local.push_back({q.x - o.x, q.y - o.y});
-    for (std::size_t k = 1; k <= n; ++k) chain.push_back(local[(f + k) % n]);
+    for (std::size_t k = nf; k <= n; ++k) chain.push_back(local[(f + k) % n]);
     chain.front().y = chain.back().y = 0;
     const double floor_w = chain.front().x;
     if (floor_w <= 2 * p.buffer_rd_m)
