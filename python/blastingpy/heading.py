@@ -214,7 +214,8 @@ def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spaci
     hole, else ``hole_diameter_mm``), ``charged`` and ``fill`` (a stoping hole added to close a gap). ``attrs``:
     ``area_m2``, ``coverage``, ``uncovered_m2``, ``outline``, ``cut_center`` (the section centroid without a cut),
     ``cut_square`` (corners of the last cut square, only with a cut) and ``warnings`` (a tuple; each is also a
-    ``UserWarning``). Warns when the coverage is below 1, with the uncovered area in m2.
+    ``UserWarning``). Warns when the coverage is below 1, with the uncovered area in m2, and when the two closest
+    holes (relief included) are nearer than 2 ``hole_diameter_mm``, naming them; nothing is moved or deleted.
     """
     pts = _xy("outline", outline)
     _need_numbers(hole_diameter_mm=hole_diameter_mm, buffer_rd_m=buffer_rd_m, buffer_spacing_m=buffer_spacing_m,
@@ -262,6 +263,13 @@ def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spaci
     if lay.coverage < 1:
         notes.append(f"coverage {lay.coverage:.4f}: {lay.uncovered_m2:.3f} m2 of the section is not covered by any "
                      "damage circle")
+    limit = 2 * hole_diameter_mm / 1000
+    dist, a, b = _closest_pair(df[["x_m", "y_m"]].to_numpy(dtype=float), limit)
+    if dist < limit:
+        a, b = sorted((a, b))
+        notes.append(f"holes {df['hole_id'].iat[a]} ({df['zone'].iat[a]}) and {df['hole_id'].iat[b]} "
+                     f"({df['zone'].iat[b]}) are {dist:.3f} m apart, closer than 2 hole diameters ({limit:g} m): "
+                     "move the cut or change its squares")
     for n in notes:
         warnings.warn(n, UserWarning, stacklevel=2)
     poly = np.array(pts, dtype=float)
@@ -270,6 +278,23 @@ def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spaci
     if cut is not None:
         df.attrs["cut_square"] = np.array(lay.cut_square, dtype=float)
     return df
+
+
+def _closest_pair(xy: np.ndarray, limit: float) -> tuple[float, int, int]:
+    """The closest pair of points (distance, i, j) if it is nearer than ``limit``, else (inf, -1, -1). Sorted by x,
+    the k-th neighbour is compared while some pair is still within ``limit`` in x: no n x n matrix."""
+    order = np.argsort(xy[:, 0], kind="stable")
+    p = xy[order]
+    best = (math.inf, -1, -1)
+    for k in range(1, len(p)):
+        near = p[k:, 0] - p[:-k, 0] < limit
+        if not near.any():
+            break
+        d = np.where(near, np.hypot(*(p[k:] - p[:-k]).T), np.inf)
+        i = int(d.argmin())
+        if d[i] < best[0]:
+            best = (float(d[i]), int(order[i]), int(order[i + k]))
+    return best
 
 
 def _centroid(p: np.ndarray) -> tuple[float, float]:

@@ -199,6 +199,24 @@ def test_layout_and_section_validate_numbers(call):
         call(heading.section(4.5, 4.0))
 
 
+def test_layout_warns_on_holes_closer_than_two_diameters():
+    out = heading.section(2.4, 2.7)  # the cut at y = 1.2 lands one of its holes about 1 cm from a buffer hole
+    with pytest.warns(UserWarning, match="closer than 2 hole diameters") as rec:
+        h = heading.layout(out, cut={**CUT, "center": (0.0, 1.2)}, **PAPER)
+    msg = next(str(w.message) for w in rec if "hole diameters" in str(w.message))
+    assert msg in h.attrs["warnings"]
+    xy = h[["x_m", "y_m"]].to_numpy()
+    d = np.hypot(*(xy[:, None] - xy[None]).transpose(2, 0, 1))
+    np.fill_diagonal(d, np.inf)
+    a, b = sorted(np.unravel_index(d.argmin(), d.shape))
+    assert d[a, b] < 0.09
+    ids, zones = h["hole_id"].to_numpy(), h["zone"].to_numpy()
+    assert f"holes {ids[a]} ({zones[a]}) and {ids[b]} ({zones[b]})" in msg and f"{d[a, b]:.3f} m" in msg
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # the paper's set-up keeps every pair apart
+        heading.layout(heading.section(4.5, 4.0), cut=CUT, **PAPER)
+
+
 def test_layout_rejects_outline_in_mm_and_too_fine_grid():
     with pytest.raises(ValueError, match=r"check units \(mm vs m\?\)"):
         heading.layout(heading.section(60.0, 3.5, shape="rectangular"), **PAPER)
