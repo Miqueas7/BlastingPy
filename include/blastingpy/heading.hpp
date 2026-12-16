@@ -175,10 +175,11 @@ inline double contour_spacing_max_m(double hole_diameter_mm, double ucs_mpa, dou
  *   taladros cargados tienen el mismo diámetro, así que el alcance de uno del arranque es del orden del Rd de las
  *   ayudas; a_i/√2 lo exagera y la cobertura daría por cubierta roca que no lo está.
  * - Ayudas: red triangular de lado √3·Rd desde el centro del arranque (sin arranque, el centroide); se queda el punto
- *   dentro del polígono, a >= Rd de la cadena, fuera de los círculos de buffer, contorno y arrastres y fuera del último
- *   cuadrado. Relleno: en el punto sin cubrir más lejano de todo taladro, empujado sobre la normal a Rd de la cadena si
- *   está más cerca, hasta fill_cap. Un punto que ninguna ayuda válida cubre (rincón de una hornacina) o cuya ayuda
- *   caería dentro del último cuadrado del arranque queda sin cubrir, y la cobertura lo muestra.
+ *   dentro del polígono, a >= Rd de la cadena, fuera de los círculos de arranque, buffer, contorno y arrastres y fuera
+ *   del último cuadrado, borde incluido (ahí están sus esquinas). Relleno: en el punto sin cubrir más lejano de todo
+ *   taladro, empujado sobre la normal a Rd de la cadena si está más cerca, hasta fill_cap. Un punto que ninguna ayuda
+ *   válida cubre (rincón de una hornacina), cuya ayuda caería dentro del último cuadrado del arranque o a menos de
+ *   0,5·Rd de otro taladro queda sin cubrir, y la cobertura lo muestra.
  * Todo se calcula relativo a la esquina izquierda del piso para no perder precisión con UTM.
  */
 enum class Shape { Arched, Rectangular };
@@ -674,12 +675,11 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
         if (!p.cut) return false;
         const double t = -pi / 4 * double(p.cut->squares_m.size() - 1), dx = q.x - cc.x, dy = q.y - cc.y;
         const double u = dx * std::cos(t) - dy * std::sin(t), v = dx * std::sin(t) + dy * std::cos(t);
-        return std::max(std::fabs(u), std::fabs(v)) < p.cut->squares_m.back() / 2;
+        return std::max(std::fabs(u), std::fabs(v)) <= p.cut->squares_m.back() / 2;  // las esquinas, en el borde
     };
     const auto in_other_circle = [&](Point q) {
         return std::any_of(out.begin(), out.end(), [&](const Local& l) {
-            return (l.zone == Zone::Buffer || l.zone == Zone::Contour || l.zone == Zone::Lifter) &&
-                   dist(q, l.q) < l.rd;
+            return l.zone != Zone::Relief && l.zone != Zone::Stoping && dist(q, l.q) < l.rd;
         });
     };
     double lx0 = INFINITY, ly0 = INFINITY, lx1 = -INFINITY, ly1 = -INFINITY;
@@ -718,8 +718,10 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
             q = {m.x + rs * dir.x / l, m.y + rs * dir.y / l};
         }
         // Si ningún lugar válido cubre el punto, queda sin cubrir (lo muestra la cobertura) y no se rompe la regla.
+        // Tampoco encima de otro taladro (a menos de 0,5·Rd): ese hueco queda sin cubrir y la cobertura lo dice.
         const bool ok = detail::inside(local, q.x, q.y) && chain_dist(q) >= rs - 1e-12 * scale &&
-                        dist(q, open[target]) <= rs && !in_last_square(q);
+                        dist(q, open[target]) <= rs && !in_last_square(q) &&
+                        std::none_of(out.begin(), out.end(), [&](const Local& l) { return dist(q, l.q) < 0.5 * rs; });
         if (ok) out.push_back({Zone::Stoping, q, rs, angle(q), 0, -1, true}), ++added;
         std::size_t w = 0;
         for (std::size_t k = 0; k < open.size(); ++k) {

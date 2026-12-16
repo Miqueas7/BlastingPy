@@ -424,6 +424,38 @@ TEST(HeadingLayout, FillCapReported) {
     EXPECT_TRUE(std::none_of(lay.holes.begin(), lay.holes.end(), [](const auto& h) { return h.fill; }));
 }
 
+// C1: las ayudas (red y relleno) no se enciman a otro taladro: cada par con una ayuda dista >= 0,5·el menor Rd del par.
+// El alivio queda fuera (rd = 0). Los pares del arranque con el perímetro son geometría del usuario (aviso en Python).
+TEST(HeadingLayout, StopingKeepsHalfRdFromEveryHole) {
+    struct Case {
+        double w, h, rd;
+        hd::Shape shape;
+        double cy;
+        std::vector<double> squares;
+        double buffer_rd, buffer_spacing;
+    };
+    const std::vector<double> sweep_cut{0.25, 0.45, 0.75, 1.1}, cut44{0.3, 0.55, 0.9, 1.4};
+    const std::vector<Case> cases{
+        {3.5, 3.5, 0.45, hd::Shape::Arched, 1.3, sweep_cut, 0.45, 0.63},       // √3·Rd = 0,779 frente a a/√2 = 0,778
+        {3.5, 3.0, 0.35, hd::Shape::Rectangular, 1.3, sweep_cut, 0.35, 0.49},
+        {3.0, 3.0, 0.7, hd::Shape::Rectangular, 1.3, sweep_cut, 0.7, 0.98},    // relleno junto al buffer
+        {4.5, 4.0, 0.2, hd::Shape::Arched, 1.4, cut44, 0.5, 0.7},              // ayudas chicas junto al arranque
+        {4.5, 4.0, 0.5, hd::Shape::Arched, 1.6, cut44, 1.5, 2.0},              // rellenos encimados entre sí
+    };
+    for (const auto& c : cases) {
+        hd::LayoutParams p{c.buffer_rd, c.buffer_spacing, 0.7, 1.1, c.rd};
+        p.cut = hd::Cut{{0.0, c.cy}, 102.0, c.squares};
+        const auto lay = hd::layout(hd::section(c.w, c.h, c.w / 2, c.shape), p);
+        for (const auto& a : lay.holes)
+            for (const auto& b : lay.holes) {
+                if (a.id >= b.id || a.zone == Zone::Relief || b.zone == Zone::Relief) continue;
+                if (a.zone != Zone::Stoping && b.zone != Zone::Stoping) continue;
+                EXPECT_GE(std::hypot(a.x - b.x, a.y - b.y), 0.5 * std::min(a.rd_m, b.rd_m) - 1e-9)
+                    << c.w << "x" << c.h << " rd " << c.rd << ": " << a.id << " " << b.id;
+            }
+    }
+}
+
 // R12: con un Rd de ayudas chico, los círculos topados del arranque dejan huecos falsos dentro del último cuadrado.
 TEST(HeadingLayout, SmallStopingRdLeavesNoGapInsideLastSquare) {
     auto p = paper_with_cut();
