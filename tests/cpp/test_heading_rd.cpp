@@ -65,3 +65,11 @@ TEST(HeadingRd, InfoMarks) {
         EXPECT_NE(info.source.find("PDF p. 1"), std::string::npos);
     }
 }
+
+// I5: el espaciamiento del contorno lleva su MethodInfo (HJ p. 14, ecs. 27-28).
+TEST(HeadingContour, Info) {
+    const auto info = hd::contour_spacing_info();
+    EXPECT_EQ(info.method_id, "HJ2008-contour-spacing");
+    EXPECT_EQ(info.verification, Verification::Primary);
+    EXPECT_EQ(info.source, "Hustrulid & Johnson (2008), NIOSH, PDF p. 14, eq. 27-28");
+}

@@ -4,6 +4,7 @@ Method of Hustrulid & Johnson (2008), "Drift round design based on gas pressure"
 in m, hole and charge diameters in mm, densities in kg/m3, detonation velocity in km/s, pressures and strengths in MPa.
 
 * :func:`explosion_pressure` and :func:`detonation_pressure`: Pe = rho D^2 / 8 and Pd = rho D^2 / 4 (eqs. 1, 3).
+  Every formula result carries ``method_id``, ``verification`` and ``source`` (page and equation of HJ).
 * :func:`wall_pressure`: pressure on the borehole wall of a decoupled charge, ideal gas (eq. 8) or with the co-volume
   correction (eq. 10, relation of Hustrulid 2007; outside its range it gives NaN and a warning).
 * :func:`damage_radius_methods`: damage radius Rd by Ash's K_B, by energy and by pressure (eqs. 17, 19, 20), side by
@@ -49,14 +50,28 @@ def _need_numbers(**values) -> None:
             raise _error(name, f"must be a finite number. Received: {v!r}")
 
 
-def explosion_pressure(*, density_kg_m3: float, vod_km_s: float) -> float:
-    """Explosion pressure Pe = rho D^2 / 8 in MPa (HJ p. 7, eq. 3); density in kg/m3, VOD in km/s."""
-    return _hd.explosion_pressure_mpa(density_kg_m3, vod_km_s)
+def _with_info(values: dict, info) -> dict:
+    return {**values, "method_id": info.method_id, "verification": info.verification.name, "source": info.source}
 
 
-def detonation_pressure(*, density_kg_m3: float, vod_km_s: float) -> float:
-    """Detonation pressure Pd = rho D^2 / 4 in MPa (HJ p. 7, eq. 1); density in kg/m3, VOD in km/s."""
-    return _hd.detonation_pressure_mpa(density_kg_m3, vod_km_s)
+def explosion_pressure(*, density_kg_m3: float, vod_km_s: float) -> dict:
+    """Explosion pressure Pe = rho D^2 / 8 (HJ p. 7, eq. 3); density in kg/m3, VOD in km/s.
+
+    Returns ``pressure_mpa``, ``method_id``, ``verification`` and ``source``.
+    """
+    _need_numbers(density_kg_m3=density_kg_m3, vod_km_s=vod_km_s)
+    return _with_info({"pressure_mpa": _hd.explosion_pressure_mpa(density_kg_m3, vod_km_s)},
+                      _hd.explosion_pressure_info())
+
+
+def detonation_pressure(*, density_kg_m3: float, vod_km_s: float) -> dict:
+    """Detonation pressure Pd = rho D^2 / 4 (HJ p. 7, eq. 1); density in kg/m3, VOD in km/s.
+
+    Returns ``pressure_mpa``, ``method_id``, ``verification`` and ``source``.
+    """
+    _need_numbers(density_kg_m3=density_kg_m3, vod_km_s=vod_km_s)
+    return _with_info({"pressure_mpa": _hd.detonation_pressure_mpa(density_kg_m3, vod_km_s)},
+                      _hd.detonation_pressure_info())
 
 
 def wall_pressure(*, hole_diameter_mm: float, charge_diameter_mm: float, density_kg_m3: float,
@@ -79,9 +94,8 @@ def wall_pressure(*, hole_diameter_mm: float, charge_diameter_mm: float, density
         warnings.warn("the co-volume relation (Hustrulid 2007) is outside its range for this density "
                       f"({density_kg_m3:g} kg/m3); wall_pressure_mpa is NaN. co_volume=False gives the ideal-gas value "
                       f"({w.pw_ideal_mpa:.0f} MPa)", UserWarning, stacklevel=2)
-    return {"wall_pressure_mpa": pw, "ideal_wall_pressure_mpa": w.pw_ideal_mpa, "v_e": w.v_e, "v_h": w.v_h,
-            "alpha_e": w.alpha_e, "alpha_h": w.alpha_h, "method_id": w.info.method_id,
-            "verification": w.info.verification.name, "source": w.info.source}
+    return _with_info({"wall_pressure_mpa": pw, "ideal_wall_pressure_mpa": w.pw_ideal_mpa, "v_e": w.v_e, "v_h": w.v_h,
+                       "alpha_e": w.alpha_e, "alpha_h": w.alpha_h}, w.info)
 
 
 def _row(result) -> dict:
@@ -129,7 +143,8 @@ def contour_spacing(*, hole_diameter_mm: float, tensile_strength_mpa: float, wal
     """Contour hole spacing (HJ p. 14): ``spacing_m`` = 2 rh (Pw + st) / st (eq. 27) from ``wall_pressure_mpa``, and
     ``max_spacing_m`` (eq. 28, Pw = sc) from ``ucs_mpa``. A value whose input is missing is NaN; give at least one.
 
-    With both given and Pw above the UCS, a ``UserWarning`` says the rock crushes around the hole.
+    With both given and Pw above the UCS, a ``UserWarning`` says the rock crushes around the hole. Also returns
+    ``method_id``, ``verification`` and ``source``.
     """
     if wall_pressure_mpa is None and ucs_mpa is None:
         raise _error("wall_pressure_mpa", "and 'ucs_mpa': give at least one of them")
@@ -140,7 +155,7 @@ def contour_spacing(*, hole_diameter_mm: float, tensile_strength_mpa: float, wal
         warnings.warn(f"crushing around the hole: wall pressure {wall_pressure_mpa:.0f} MPa exceeds the UCS "
                       f"{ucs_mpa:g} MPa; change the explosive, the hole or the charge diameter (HJ p. 10)",
                       UserWarning, stacklevel=2)
-    return {"spacing_m": spacing, "max_spacing_m": smax}
+    return _with_info({"spacing_m": spacing, "max_spacing_m": smax}, _hd.contour_spacing_info())
 
 
 def _xy(name: str, values) -> list:

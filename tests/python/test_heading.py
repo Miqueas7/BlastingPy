@@ -16,8 +16,14 @@ def _wall(**kw):
 
 
 def test_pressures_from_vod():
-    assert heading.explosion_pressure(density_kg_m3=820, vod_km_s=3.9) == pytest.approx(1559.025, rel=1e-12)
-    assert heading.detonation_pressure(density_kg_m3=820, vod_km_s=3.9) == pytest.approx(2 * 1559.025, rel=1e-12)
+    pe = heading.explosion_pressure(density_kg_m3=820, vod_km_s=3.9)
+    pd_ = heading.detonation_pressure(density_kg_m3=820, vod_km_s=3.9)
+    assert pe["pressure_mpa"] == pytest.approx(1559.025, rel=1e-12)
+    assert pd_["pressure_mpa"] == pytest.approx(2 * 1559.025, rel=1e-12)
+    assert pe == {"pressure_mpa": pe["pressure_mpa"], "method_id": "HJ2008-explosion-pressure",
+                  "verification": "Primary", "source": "Hustrulid & Johnson (2008), NIOSH, PDF p. 7, eq. 3"}
+    assert (pd_["method_id"], pd_["verification"]) == ("HJ2008-detonation-pressure", "Primary")
+    assert pd_["source"].endswith("PDF p. 7, eq. 1")
 
 
 def test_wall_pressure_example():
@@ -83,6 +89,8 @@ def test_contour_spacing_and_max():
     c = heading.contour_spacing(hole_diameter_mm=54, tensile_strength_mpa=10, wall_pressure_mpa=100, ucs_mpa=200)
     assert c["spacing_m"] == pytest.approx(0.054 * 110 / 10)
     assert c["max_spacing_m"] == pytest.approx(0.054 * 210 / 10)
+    assert (c["method_id"], c["verification"]) == ("HJ2008-contour-spacing", "Primary")
+    assert c["source"] == "Hustrulid & Johnson (2008), NIOSH, PDF p. 14, eq. 27-28"
     assert math.isnan(heading.contour_spacing(hole_diameter_mm=54, tensile_strength_mpa=10, ucs_mpa=200)["spacing_m"])
 
 

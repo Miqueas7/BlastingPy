@@ -502,6 +502,10 @@ NB_MODULE(_blastingpy_core, m) {
            nb::arg("vod_km_s"), "Pd = rho D^2 / 4 (HJ p. 7, eq. 1). MPa.");
     hd.def("explosion_pressure_mpa", &heading::explosion_pressure_mpa, nb::arg("explosive_density_kg_m3"),
            nb::arg("vod_km_s"), "Pe = rho D^2 / 8 (HJ p. 7, eq. 3). MPa.");
+    hd.def("detonation_pressure_info", &heading::detonation_pressure_info, "MethodInfo of Pd (HJ p. 7, eq. 1).");
+    hd.def("explosion_pressure_info", &heading::explosion_pressure_info, "MethodInfo of Pe (HJ p. 7, eq. 3).");
+    hd.def("contour_spacing_info", &heading::contour_spacing_info,
+           "MethodInfo of the contour spacing (HJ p. 14, eqs. 27-28).");
     nb::class_<heading::WallPressure>(hd, "WallPressure",
                                       "Wall pressure with co-volume (NaN outside its range) and ideal (MPa); specific "
                                       "volumes and co-volumes in cm3/g.")

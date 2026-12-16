@@ -18,7 +18,8 @@ out.mkdir(parents=True, exist_ok=True)
 # 1. Pressures of an invented ANFO (820 kg/m3, 3.9 km/s): explosion pressure Pe = rho D^2 / 8, detonation Pd = 2 Pe.
 pe = heading.explosion_pressure(density_kg_m3=820.0, vod_km_s=3.9)
 pd_ = heading.detonation_pressure(density_kg_m3=820.0, vod_km_s=3.9)
-print(f"ANFO: explosion pressure {pe:.0f} MPa, detonation pressure {pd_:.0f} MPa")
+print(f"ANFO: explosion pressure {pe['pressure_mpa']:.0f} MPa, detonation pressure {pd_['pressure_mpa']:.0f} MPa "
+      f"({pe['source']})")
 
 # 2. Damage radius by the three methods side by side (38 mm holes, 2650 kg/m3 rock). They are different methods:
 #    nothing here picks one. The inputs are the paper's example (emulsion 1150 kg/m3, 3150 MPa; ANFO 1550 MPa).

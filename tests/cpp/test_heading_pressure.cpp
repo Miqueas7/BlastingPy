@@ -70,3 +70,13 @@ TEST(HeadingPressure, InfoMarks) {
     EXPECT_EQ(w.info.verification, Verification::PrimaryLaterAuthors);
     EXPECT_NE(w.info.source.find("Hustrulid & Johnson (2008)"), std::string::npos);
 }
+
+// I5: las presiones de detonación y de explosión también llevan su MethodInfo (HJ p. 7, ecs. 1 y 3).
+TEST(HeadingPressure, PressureInfo) {
+    const auto pd = hd::detonation_pressure_info(), pe = hd::explosion_pressure_info();
+    EXPECT_EQ(pd.method_id, "HJ2008-detonation-pressure");
+    EXPECT_EQ(pe.method_id, "HJ2008-explosion-pressure");
+    for (const auto& info : {pd, pe}) EXPECT_EQ(info.verification, Verification::Primary);
+    EXPECT_EQ(pd.source, "Hustrulid & Johnson (2008), NIOSH, PDF p. 7, eq. 1");
+    EXPECT_EQ(pe.source, "Hustrulid & Johnson (2008), NIOSH, PDF p. 7, eq. 3");
+}

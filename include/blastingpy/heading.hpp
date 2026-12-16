@@ -49,6 +49,16 @@ inline void require_rock_density(double rho, const std::string& name) {
 }
 }  // namespace detail
 
+inline MethodInfo detonation_pressure_info() {
+    return {"HJ2008-detonation-pressure", Verification::Primary, "Hustrulid & Johnson (2008), NIOSH, PDF p. 7, eq. 1"};
+}
+inline MethodInfo explosion_pressure_info() {
+    return {"HJ2008-explosion-pressure", Verification::Primary, "Hustrulid & Johnson (2008), NIOSH, PDF p. 7, eq. 3"};
+}
+inline MethodInfo contour_spacing_info() {
+    return {"HJ2008-contour-spacing", Verification::Primary, "Hustrulid & Johnson (2008), NIOSH, PDF p. 14, eq. 27-28"};
+}
+
 /// Pd = ρe·D²/4 (HJ p. 7, ec. 1). MPa.
 inline double detonation_pressure_mpa(double explosive_density_kg_m3, double vod_km_s) {
     detail::require_explosive_density(explosive_density_kg_m3, "explosive_density_kg_m3");
