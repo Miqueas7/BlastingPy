@@ -257,6 +257,20 @@ TEST(HeadingLayout, SectionTooSmallThrows) {
                        "the section is too small for buffer_rd_m");
 }
 
+// I3: un contorno en mm o una red de ayudas demasiado fina se rechazan antes de armar la grilla, sin colgarse.
+TEST(HeadingLayout, OversizedOutlineOrGridThrows) {
+    const auto p = paper_params();
+    expect_throws_with([&] { hd::layout(hd::section(60.0, 3.5, NAN, hd::Shape::Rectangular), p); },
+                       "check units (mm vs m?)");
+    expect_throws_with([&] { hd::layout(hd::section(3.5, 60.0, NAN, hd::Shape::Rectangular), p); },
+                       "check units (mm vs m?)");
+    EXPECT_NO_THROW(hd::layout(hd::section(4.5, 4.0, 2.25, hd::Shape::Arched), p));
+    auto fine = p;
+    fine.stoping_rd_m = 1e-4;  // red de √3·Rd × 1,5·Rd: unos 7e8 puntos en 18 m2
+    expect_throws_with([&] { hd::layout(hd::section(4.5, 4.0, NAN, hd::Shape::Rectangular), fine); },
+                       "too fine a grid");
+}
+
 TEST(HeadingLayout, SpacingAboveTwoRdThrows) {
     const auto poly = hd::section(4.5, 4.0, 2.25, hd::Shape::Arched);
     auto p = paper_params();

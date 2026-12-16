@@ -520,7 +520,8 @@ inline Coverage coverage(const std::vector<pattern::Point>& outline, const std::
 
 /// Alivio, arranque, ayudas (red y relleno), buffer, contorno y arrastres. Ids por zona y, dentro de cada una, por
 /// ángulo antihorario desde +x alrededor del centroide (el arranque, por cuadrángulo y ángulo alrededor de su centro;
-/// los arrastres, de izquierda a derecha).
+/// los arrastres, de izquierda a derecha). Un contorno de más de 50 m de ancho o alto (dibujado en mm) o una grilla de
+/// más de 1e8 puntos (cobertura cada 0,02 m o red de ayudas) se rechaza antes de armarla.
 inline FaceLayout layout(const std::vector<pattern::Point>& outline, const LayoutParams& p) {
     using pattern::Point;
     validation::require_positive(p.buffer_rd_m, "buffer_rd_m");
@@ -556,6 +557,18 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
         ymin = std::min(ymin, q.y - poly[0].y), ymax = std::max(ymax, q.y - poly[0].y);
         x0 = std::min(x0, q.x - poly[0].x), x1 = std::max(x1, q.x - poly[0].x);
     }
+    // Antes de cualquier grilla: un contorno en mm (o una red de ayudas diminuta) colgaría el cálculo (fallo I3).
+    if (x1 - x0 > 50 || ymax - ymin > 50)
+        throw std::invalid_argument("Domain error [BlastingPy]: parameter 'outline' is " + validation::detail::num(x1 - x0) +
+                                    " m wide and " + validation::detail::num(ymax - ymin) +
+                                    " m high, over the 50 m of any drift face; check units (mm vs m?)");
+    const double box = (x1 - x0) * (ymax - ymin);
+    for (const auto& [name, cell] : {std::pair<const char*, double>{"outline", 0.02 * 0.02},
+                                     {"stoping_rd_m", std::sqrt(3.0) * 1.5 * p.stoping_rd_m * p.stoping_rd_m}})
+        if (box / cell > 1e8)
+            throw std::invalid_argument("Domain error [BlastingPy]: parameter '" + std::string(name) +
+                                        "' gives too fine a grid: about " + validation::detail::num(box / cell) +
+                                        " points, over the limit of 100000000; check units (mm vs m?)");
     const double scale = std::max(x1 - x0, ymax - ymin), tol = 1e-6 * scale;  // un piso digitalizado a mano pasa
     std::size_t f = n;
     for (std::size_t i = 0; i < n && f == n; ++i) {

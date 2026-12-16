@@ -191,6 +191,13 @@ def test_layout_and_section_validate_numbers(call):
         call(heading.section(4.5, 4.0))
 
 
+def test_layout_rejects_outline_in_mm_and_too_fine_grid():
+    with pytest.raises(ValueError, match=r"check units \(mm vs m\?\)"):
+        heading.layout(heading.section(60.0, 3.5, shape="rectangular"), **PAPER)
+    with pytest.raises(ValueError, match="stoping_rd_m' gives too fine a grid"):
+        heading.layout(heading.section(4.5, 4.0, shape="rectangular"), **{**PAPER, "stoping_rd_m": 1e-4})
+
+
 def test_layout_warns_when_not_covered():
     out = heading.section(4.5, 4.0, crown_radius_m=2.25)
     with pytest.warns(UserWarning) as rec:
