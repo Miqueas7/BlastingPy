@@ -182,7 +182,7 @@ inline double contour_spacing_max_m(double hole_diameter_mm, double ucs_mpa, dou
  *   0,5·Rd de otro taladro queda sin cubrir, y la cobertura lo muestra.
  * Todo se calcula relativo a la esquina izquierda del piso para no perder precisión con UTM.
  */
-enum class Shape { Arched, Rectangular };
+enum class Shape { Arched, Rectangular, Segmental };
 enum class Zone { Relief, Cut, Stoping, Buffer, Contour, Lifter };
 // square: índice del cuadrángulo del arranque, −1 fuera del arranque.
 struct FaceHole {
@@ -217,15 +217,34 @@ struct FaceLayout {
     std::vector<pattern::Point> cut_square;  // últimas esquinas del arranque (4), vacío sin arranque
 };
 
-/// Piso en y = 0, eje en x = 0, antihorario, abierto. Bóveda: dos cuartos de círculo de radio r unidos por un tramo
-/// recto (r = ancho/2 da semicírculo). En la rectangular crown_radius_m no se usa.
+/// Piso en y = 0, eje en x = 0, antihorario, abierto. Bóveda (Arched): dos cuartos de círculo de radio r unidos por un
+/// tramo recto (r = ancho/2 da semicírculo). Rebajada (Segmental): hastiales de height_m − rise_m y un solo arco por
+/// sus topes y la clave (0, height_m), de radio R = (ancho²/4 + rise²)/(2·rise); rise = ancho/2 da el semicírculo.
+/// crown_radius_m solo cuenta en la bóveda y rise_m solo en la rebajada.
 inline std::vector<pattern::Point> section(double width_m, double height_m, double crown_radius_m, Shape shape,
-                                           double resolution_m = 0.05) {
+                                           double resolution_m = 0.05, double rise_m = validation::unset) {
     validation::require_positive(width_m, "width_m");
     validation::require_positive(height_m, "height_m");
     validation::require_positive(resolution_m, "resolution_m");
     const double w = width_m / 2, h = height_m, r = crown_radius_m;
     if (shape == Shape::Rectangular) return {{-w, 0}, {w, 0}, {w, h}, {-w, h}};
+    if (shape == Shape::Segmental) {
+        const double f = rise_m;
+        validation::require_positive(f, "rise_m");
+        validation::require(2 * f <= width_m, "rise_m", "must not exceed width_m / 2 (that is the semicircle)", f);
+        validation::require(f < height_m, "rise_m", "must be less than height_m (the walls would vanish)", f);
+        const double big_r = (w * w + f * f) / (2 * f), a0 = std::atan2(big_r - f, w);
+        // n cuerdas por mitad, como los dos cuartos de la bóveda: con rise = ancho/2 da los mismos puntos.
+        const int n =
+            std::max(1, static_cast<int>(std::ceil((std::numbers::pi / 2 - a0) * big_r / resolution_m)));
+        std::vector<pattern::Point> out{{-w, 0}, {w, 0}, {w, h - f}};
+        for (int k = 1; k < 2 * n; ++k) {
+            const double a = a0 + (std::numbers::pi - 2 * a0) * k / (2 * n);
+            out.push_back({big_r * std::cos(a), h - big_r + big_r * std::sin(a)});
+        }
+        out.push_back({-w, h - f});
+        return out;
+    }
     validation::require_positive(r, "crown_radius_m");
     validation::require(2 * r <= width_m, "crown_radius_m", "must not exceed width_m / 2", r);
     validation::require(r <= height_m, "crown_radius_m", "must not exceed height_m", r);

@@ -227,6 +227,34 @@ def test_section_shapes():
         heading.section(4.0, 3.0, shape="round")
 
 
+def test_section_segmental():
+    a, h, f = 4.5, 4.5, 0.5
+    r = (a * a / 4 + f * f) / (2 * f)
+    out = heading.section(a, h, shape="segmental", rise_m=f, resolution_m=0.005)
+    segment = r * r * math.acos((r - f) / r) - (r - f) * math.sqrt(2 * r * f - f * f)
+    p = np.vstack([out, out[:1]])
+    area = abs((p[:-1, 0] * p[1:, 1] - p[1:, 0] * p[:-1, 1]).sum()) / 2
+    assert area == pytest.approx(a * (h - f) + segment, rel=1e-4)
+    assert out[:, 1].max() == pytest.approx(h, abs=1e-12) and out[2].tolist() == [a / 2, h - f]
+    np.testing.assert_allclose(heading.section(4.5, 4.0, shape="segmental", rise_m=2.25), heading.section(4.5, 4.0),
+                               atol=1e-12)
+
+
+@pytest.mark.parametrize("kw, name", [
+    (dict(shape="segmental"), "rise_m"),
+    (dict(shape="segmental", rise_m=0.0), "rise_m"),
+    (dict(shape="segmental", rise_m=2.3), "rise_m"),
+    (dict(shape="segmental", rise_m=4.5), "rise_m"),
+    (dict(shape="segmental", rise_m=True), "rise_m"),
+    (dict(shape="segmental", rise_m=0.5, crown_radius_m=2.0), "crown_radius_m"),
+    (dict(shape="arched", rise_m=0.5), "rise_m"),
+    (dict(shape="rectangular", rise_m=0.5), "rise_m"),
+])
+def test_section_segmental_validation(kw, name):
+    with pytest.raises(ValueError, match=f"parameter '{name}'"):
+        heading.section(4.5, 4.5, **kw)
+
+
 def test_read_dxf_outline_without_crest(tmp_path):
     ezdxf = pytest.importorskip("ezdxf")
     doc = ezdxf.new("R2010")

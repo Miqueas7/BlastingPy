@@ -576,12 +576,20 @@ NB_MODULE(_blastingpy_core, m) {
         .def_prop_ro("cut_square", [to_xy](const heading::FaceLayout& l) { return to_xy(l.cut_square); });
     hd.def(
         "section",
-        [to_xy](double width_m, double height_m, double crown_radius_m, bool arched, double resolution_m) {
-            return to_xy(heading::section(width_m, height_m, crown_radius_m,
-                                          arched ? heading::Shape::Arched : heading::Shape::Rectangular, resolution_m));
+        [to_xy](double width_m, double height_m, double crown_radius_m, const std::string& shape, double resolution_m,
+                double rise_m) {
+            const auto s = shape == "arched"      ? heading::Shape::Arched
+                           : shape == "segmental" ? heading::Shape::Segmental
+                           : shape == "rectangular"
+                               ? heading::Shape::Rectangular
+                               : throw std::invalid_argument(
+                                     "Domain error [BlastingPy]: parameter 'shape' must be one of ['arched', "
+                                     "'rectangular', 'segmental']");
+            return to_xy(heading::section(width_m, height_m, crown_radius_m, s, resolution_m, rise_m));
         },
-        nb::arg("width_m"), nb::arg("height_m"), nb::arg("crown_radius_m"), nb::arg("arched"),
-        nb::arg("resolution_m") = 0.05, "Drift section, floor at y = 0, counter-clockwise, open.");
+        nb::arg("width_m"), nb::arg("height_m"), nb::arg("crown_radius_m"), nb::arg("shape"),
+        nb::arg("resolution_m") = 0.05, nb::arg("rise_m") = validation::unset,
+        "Drift section ('arched', 'rectangular' or 'segmental'), floor at y = 0, counter-clockwise, open.");
     hd.def(
         "coverage",
         [to_points, to_xy](const std::vector<XY>& outline, const std::vector<std::tuple<double, double, double>>& holes,

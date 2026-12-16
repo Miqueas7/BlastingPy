@@ -156,19 +156,31 @@ def _xy(name: str, values) -> list:
 
 
 def section(width_m: float, height_m: float, *, crown_radius_m: float | None = None, shape: str = "arched",
-            resolution_m: float = 0.05) -> np.ndarray:
+            resolution_m: float = 0.05, rise_m: float | None = None) -> np.ndarray:
     """Drift section as an (n, 2) array in m: floor on y = 0, axis on x = 0, counter-clockwise, open (no repeated point).
 
     ``shape="arched"``: two quarter circles of ``crown_radius_m`` (default width / 2, a semicircle) joined by a
-    straight stretch; ``"rectangular"`` ignores the crown radius. ``resolution_m`` is the arc chord step.
+    straight stretch; ``"rectangular"`` ignores the crown radius. ``"segmental"``: walls of ``height_m - rise_m`` and
+    one circular arc through their tops and the crown at ``height_m``, of radius (width^2 / 4 + rise^2) / (2 rise);
+    ``rise_m`` is required there (0 < rise_m <= width / 2, rise_m < height_m) and refused for the other shapes, and
+    ``crown_radius_m`` is refused for it. ``resolution_m`` is the arc chord step.
     """
-    if shape not in ("arched", "rectangular"):
-        raise _error("shape", f"must be one of ['arched', 'rectangular']. Received: {shape!r}")
+    if shape not in ("arched", "rectangular", "segmental"):
+        raise _error("shape", f"must be one of ['arched', 'rectangular', 'segmental']. Received: {shape!r}")
     _need_numbers(width_m=width_m, height_m=height_m, resolution_m=resolution_m)
+    if shape == "segmental":
+        if crown_radius_m is not None:
+            raise _error("crown_radius_m", "is not used by shape='segmental': give rise_m")
+        if rise_m is None:
+            raise _error("rise_m", "is required for shape='segmental'")
+        _need_numbers(rise_m=rise_m)
+    elif rise_m is not None:
+        raise _error("rise_m", f"is only for shape='segmental'. Received shape: {shape!r}")
     if crown_radius_m is not None:
         _need_numbers(crown_radius_m=crown_radius_m)
     r = width_m / 2 if crown_radius_m is None else crown_radius_m
-    return np.array(_hd.section(width_m, height_m, r, shape == "arched", resolution_m), dtype=float)
+    return np.array(_hd.section(width_m, height_m, r, shape, resolution_m, math.nan if rise_m is None else rise_m),
+                    dtype=float)
 
 
 _CUT_KEYS = ("center", "relief_diameter_mm", "squares_m")

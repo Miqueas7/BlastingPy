@@ -100,6 +100,41 @@ TEST(HeadingSection, BadCrownRadiusThrows) {
     expect_throws_with([] { hd::section(4.5, 1.0, 1.5, hd::Shape::Arched); }, "crown_radius_m");
 }
 
+// N1: bóveda rebajada, un solo arco por los dos topes de hastial y la clave, R = (A²/4 + f²) / (2f).
+TEST(HeadingSection, SegmentalAreaMatchesFormula) {
+    for (double f : {0.5, 1.2}) {
+        const double a = 4.5, h = 4.5, r = (a * a / 4 + f * f) / (2 * f);
+        const auto poly = hd::section(a, h, NAN, hd::Shape::Segmental, 0.005, f);
+        const double segment = r * r * std::acos((r - f) / r) - (r - f) * std::sqrt(2 * r * f - f * f);
+        expect_rel(hd::polygon_area_m2(poly), a * (h - f) + segment, 1e-4);
+        EXPECT_DOUBLE_EQ(poly[2].x, a / 2);  // hastiales de h − f
+        EXPECT_DOUBLE_EQ(poly[2].y, h - f);
+        EXPECT_DOUBLE_EQ(poly.back().x, -a / 2);
+        EXPECT_DOUBLE_EQ(poly.back().y, h - f);
+        double top = 0;
+        for (const auto& q : poly) top = std::max(top, q.y);
+        EXPECT_NEAR(top, h, 1e-12);  // la clave, en el eje
+    }
+    // La sección de HJ (Fig. 1, p. 2): 4,5 m de ancho, hastiales de 4,0 m y flecha de 0,5 m, unos 19,5 m2.
+    EXPECT_NEAR(hd::polygon_area_m2(hd::section(4.5, 4.5, NAN, hd::Shape::Segmental, 0.005, 0.5)), 19.51, 0.01);
+}
+
+TEST(HeadingSection, SegmentalWithHalfWidthRiseIsTheSemicircle) {
+    const auto s = hd::section(4.5, 4.0, NAN, hd::Shape::Segmental, 0.05, 2.25);
+    const auto c = hd::section(4.5, 4.0, 2.25, hd::Shape::Arched);
+    ASSERT_EQ(s.size(), c.size());
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        EXPECT_NEAR(s[i].x, c[i].x, 1e-12) << i;
+        EXPECT_NEAR(s[i].y, c[i].y, 1e-12) << i;
+    }
+}
+
+TEST(HeadingSection, BadRiseThrows) {
+    for (double f : {0.0, -0.1, 2.3, double(NAN)})
+        expect_throws_with([f] { hd::section(4.5, 4.5, NAN, hd::Shape::Segmental, 0.05, f); }, "rise_m");
+    expect_throws_with([] { hd::section(4.5, 2.0, NAN, hd::Shape::Segmental, 0.05, 2.0); }, "rise_m");  // = alto
+}
+
 TEST(HeadingSection, NoHorizontalFloorThrows) {
     const std::vector<Point> trapezoid{{0, 0}, {4, 0.5}, {3.5, 3}, {0.5, 3}};  // lado bajo inclinado
     expect_throws_with([&] { hd::layout(trapezoid, paper_params()); }, "horizontal floor");
