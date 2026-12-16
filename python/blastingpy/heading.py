@@ -44,9 +44,10 @@ def _number(v) -> bool:
     return isinstance(v, (int, float, np.number)) and not isinstance(v, (bool, np.bool_)) and math.isfinite(v)
 
 
-def _need_numbers(**values) -> None:
+def _need_numbers(*, optional: bool = False, **values) -> None:
+    """Every value a finite real number; with ``optional``, None ("not given") is skipped."""
     for name, v in values.items():
-        if not _number(v):
+        if not (optional and v is None) and not _number(v):
             raise _error(name, f"must be a finite number. Received: {v!r}")
 
 
@@ -87,6 +88,8 @@ def wall_pressure(*, hole_diameter_mm: float, charge_diameter_mm: float, density
     """
     if (explosion_pressure_mpa is None) == (vod_km_s is None):
         raise _error("explosion_pressure_mpa", "and 'vod_km_s': give exactly one of them")
+    _need_numbers(hole_diameter_mm=hole_diameter_mm, charge_diameter_mm=charge_diameter_mm, density_kg_m3=density_kg_m3)
+    _need_numbers(optional=True, explosion_pressure_mpa=explosion_pressure_mpa, vod_km_s=vod_km_s)
     pe = explosion_pressure_mpa if vod_km_s is None else _hd.explosion_pressure_mpa(density_kg_m3, vod_km_s)
     w = _hd.wall_pressure(pe, density_kg_m3, hole_diameter_mm, charge_diameter_mm)
     pw = w.pw_mpa if co_volume else w.pw_ideal_mpa
@@ -124,6 +127,11 @@ def damage_radius_methods(*, hole_diameter_mm: float, rock_density_kg_m3: float,
         absent = [k for k, v in needs.items() if v is None]
         return f"needs {', '.join(absent)}" if absent else None
 
+    _need_numbers(hole_diameter_mm=hole_diameter_mm, rock_density_kg_m3=rock_density_kg_m3,
+                  anfo_density_kg_m3=anfo_density_kg_m3)
+    _need_numbers(optional=True, k_b=k_b, explosive_density_kg_m3=explosive_density_kg_m3,
+                  weight_strength_anfo=weight_strength_anfo, explosive_pressure_mpa=explosive_pressure_mpa,
+                  anfo_pressure_mpa=anfo_pressure_mpa)
     _hd._require_hole_diameter(hole_diameter_mm)  # la tabla valida lo común aunque falte el dato de un método
     _hd._require_rock_density(rock_density_kg_m3)
     rows = {
@@ -148,6 +156,8 @@ def contour_spacing(*, hole_diameter_mm: float, tensile_strength_mpa: float, wal
     """
     if wall_pressure_mpa is None and ucs_mpa is None:
         raise _error("wall_pressure_mpa", "and 'ucs_mpa': give at least one of them")
+    _need_numbers(hole_diameter_mm=hole_diameter_mm, tensile_strength_mpa=tensile_strength_mpa)
+    _need_numbers(optional=True, wall_pressure_mpa=wall_pressure_mpa, ucs_mpa=ucs_mpa)
     spacing = math.nan if wall_pressure_mpa is None else _hd.contour_spacing_m(
         hole_diameter_mm, wall_pressure_mpa, tensile_strength_mpa)
     smax = math.nan if ucs_mpa is None else _hd.contour_spacing_max_m(hole_diameter_mm, ucs_mpa, tensile_strength_mpa)
@@ -312,6 +322,7 @@ def coverage(holes: pd.DataFrame, outline=None, *, resolution_m: float = 0.02) -
     :func:`layout` result (``attrs["cut_square"]``) counts as covered: the cut breaks toward the relief hole. Returns
     ``fraction``, ``uncovered_m2`` and ``uncovered`` (an (n, 2) array of the uncovered grid points).
     """
+    _need_numbers(resolution_m=resolution_m)
     if outline is None:
         outline = holes.attrs.get("outline")
         if outline is None:
@@ -412,16 +423,21 @@ def charge(holes: pd.DataFrame, *, hole_length_m: float, advance_m: float, charg
     ``"explosion_pressure_mpa"`` or ``"vod_km_s"``; every zone with charged holes must be there. The charge cannot be
     longer than ``hole_length_m`` nor wider than the hole. Relief holes carry 0. ``wall_pressure_mpa`` (co-volume,
     :func:`wall_pressure`) is NaN in a zone with neither pressure nor VOD. With ``rock_ucs_mpa``, a ``UserWarning`` (also
-    in ``attrs["warnings"]``) lists the contour holes whose wall pressure exceeds it. ``attrs`` gains
+    in ``attrs["warnings"]``) lists the contour holes whose wall pressure exceeds it, and another names the zones it
+    could not check (NaN wall pressure). ``advance_m`` cannot exceed ``hole_length_m``. ``attrs`` gains
     ``charge_by_zone_kg``, ``total_charge_kg``, ``powder_factor_kg_m3`` (total / (``area_m2`` x ``advance_m``)) and,
-    when ``delay_s`` exists, ``max_charge_per_delay_kg`` (holes with the same time fire together).
+    only when ``delay_s`` exists (after :func:`sequence`), ``max_charge_per_delay_kg`` (holes with the same time fire
+    together); on a frame without ``delay_s`` that key is absent.
     """
     _need_frame(holes, "hole_id", "zone", "diameter_mm", "charged")
     _need_numbers(hole_length_m=hole_length_m, advance_m=advance_m)
     if hole_length_m <= 0 or advance_m <= 0:
         raise _error("hole_length_m", f"and 'advance_m' must be > 0. Received: {hole_length_m!r}, {advance_m!r}")
-    if rock_ucs_mpa is not None:
-        _need_numbers(rock_ucs_mpa=rock_ucs_mpa)
+    if advance_m > hole_length_m:
+        raise _error("advance_m", f"must not exceed hole_length_m ({hole_length_m:g} m). Received: {advance_m!r}")
+    _need_numbers(optional=True, rock_ucs_mpa=rock_ucs_mpa)
+    if rock_ucs_mpa is not None and rock_ucs_mpa <= 0:
+        raise _error("rock_ucs_mpa", f"must be > 0 MPa. Received: {rock_ucs_mpa!r}")
     if not isinstance(charges, dict):
         raise _error("charges", "must be a dict {zone: {charge_length_m, charge_diameter_mm, explosive_density_kg_m3}}")
     if "area_m2" not in holes.attrs:
@@ -471,10 +487,15 @@ def charge(holes: pd.DataFrame, *, hole_length_m: float, advance_m: float, charg
                 notes.append(f"zone '{zone}': the co-volume relation (Hustrulid 2007) is outside its range for "
                              f"{c['explosive_density_kg_m3']:g} kg/m3; wall_pressure_mpa is NaN")
     if rock_ucs_mpa is not None:
-        over = out[(out["zone"] == "contour") & (out["wall_pressure_mpa"] > rock_ucs_mpa)]
+        contour = out[(out["zone"] == "contour") & out["charged"]]
+        over = contour[contour["wall_pressure_mpa"] > rock_ucs_mpa]
         if len(over):
             notes.append(f"crushing around contour holes {over['hole_id'].tolist()}: wall pressure exceeds the UCS "
                          f"{rock_ucs_mpa:g} MPa (max {over['wall_pressure_mpa'].max():.0f} MPa)")
+        unchecked = sorted(set(contour.loc[contour["wall_pressure_mpa"].isna(), "zone"]))
+        if unchecked:
+            notes.append(f"crushing not checked in zones {unchecked}: their wall_pressure_mpa is NaN (no "
+                         "explosion_pressure_mpa or vod_km_s, or the co-volume relation out of range)")
     for n in notes:
         warnings.warn(n, UserWarning, stacklevel=2)
     by_zone = {z: float(v) for z, v in out.groupby("zone")["charge_kg"].sum().items()}

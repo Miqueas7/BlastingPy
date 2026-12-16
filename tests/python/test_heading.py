@@ -471,3 +471,38 @@ def test_to_dxf_needs_cut_center_and_valid_diameters(face, tmp_path):
         d.loc[d.index[0], "diameter_mm"] = bad
         with pytest.raises(ValueError, match=r"Domain error \[BlastingPy\].*diameter_mm"):
             heading.to_dxf(d, tmp_path / "b.dxf")
+
+
+def test_charge_rejects_advance_longer_than_hole_and_bad_ucs(face):
+    with pytest.raises(ValueError, match="parameter 'advance_m'"):
+        heading.charge(face, hole_length_m=2.4, advance_m=5.0, charges=CHARGES)
+    for bad in (0.0, -1.0, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="parameter 'rock_ucs_mpa'"):
+            heading.charge(face, hole_length_m=2.4, advance_m=2.2, charges=CHARGES, rock_ucs_mpa=bad)
+
+
+def test_charge_warns_when_crushing_cannot_be_checked(face):
+    no_vod = {**CHARGES, "contour": {k: v for k, v in CHARGES["contour"].items() if k != "vod_km_s"}}
+    with pytest.warns(UserWarning, match="not checked") as rec:
+        h = heading.charge(face, hole_length_m=2.4, advance_m=2.2, charges=no_vod, rock_ucs_mpa=200.0)
+    msg = str(rec[0].message)
+    assert "'contour'" in msg and msg in h.attrs["warnings"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # without rock_ucs_mpa there is nothing to check
+        heading.charge(face, hole_length_m=2.4, advance_m=2.2, charges=no_vod)
+
+
+@pytest.mark.parametrize("call, name", [
+    (lambda: heading.explosion_pressure(density_kg_m3=True, vod_km_s=3.9), "density_kg_m3"),
+    (lambda: heading.detonation_pressure(density_kg_m3=820, vod_km_s="3.9"), "vod_km_s"),
+    (lambda: _wall(hole_diameter_mm="54"), "hole_diameter_mm"),
+    (lambda: _wall(explosion_pressure_mpa=True), "explosion_pressure_mpa"),
+    (lambda: heading.damage_radius_methods(hole_diameter_mm=38, rock_density_kg_m3=2650, k_b=True), "k_b"),
+    (lambda: heading.damage_radius_methods(hole_diameter_mm=38, rock_density_kg_m3="2650"), "rock_density_kg_m3"),
+    (lambda: heading.contour_spacing(hole_diameter_mm=54, tensile_strength_mpa=True, ucs_mpa=200), "tensile_strength_mpa"),
+    (lambda: heading.coverage(pd.DataFrame({"x_m": [0.5], "y_m": [0.5], "rd_m": [0.5]}), [(0, 0), (1, 0), (1, 1)],
+                              resolution_m=True), "resolution_m"),
+])
+def test_public_functions_reject_bools_and_strings(call, name):
+    with pytest.raises(ValueError, match=rf"Domain error \[BlastingPy\]: parameter '{name}'"):
+        call()
