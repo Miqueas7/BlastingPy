@@ -326,14 +326,19 @@ DXF (`$INSUNITS`) indica otras unidades.
 presiones de explosión, de detonación y en la pared del taladro, el radio de daño por tres métodos lado a lado (Ash,
 energía, presión), el espaciamiento de los taladros de contorno, un reparto por zonas (alivio, arranque, ayudas,
 buffer, contorno, arrastres) verificado con la cobertura de la sección por círculos de daño, retardos por anillos desde
-el arranque hacia afuera, la carga por zona y un DXF. El DXF necesita el extra `dxf`. El código de ejemplo es el de la
+el arranque hacia afuera, la carga por zona, un DXF y un gráfico del frente. El DXF necesita el extra `dxf` y el
+gráfico (`plotting.plot_heading`), el extra `viz`. `section` arma bóveda (semicircular por omisión), rectangular y
+bóveda rebajada (`shape="segmental", rise_m=...`: un solo arco por los topes de los hastiales y la clave); cualquier
+otra sección se da como polígono o se lee de un DXF con `io.read_dxf_outline`. El código de ejemplo es el de la
 [sección en inglés](README.md); un ejemplo completo está en `examples/07-heading-niosh/` de la distribución fuente.
 
 **Verificación.** Las fórmulas de presión y de radio de daño y el espaciamiento del contorno son Primary: siguen a
 Hustrulid y Johnson (2008), con la página y la ecuación en cada resultado. La relación del covolumen viene de autores
 posteriores (Hustrulid 2007) y se marca PrimaryLaterAuthors. La geometría del reparto, los anillos y la carga son reglas
-de diseño de la librería, no fórmulas del artículo: HJ dibuja 40 taladros a mano para su galería de 4,5 x 4,0 m y esta
-regla da 59, con la sección cubierta por completo. No está validada contra una voladura real.
+de diseño de la librería, no fórmulas del artículo. La galería de HJ (Fig. 1, p. 2) tiene 4,5 m de ancho, hastiales de
+4,0 m y bóveda rebajada con 0,5 m de flecha, unos 19,5 m2 (`section(4.5, 4.5, shape="segmental", rise_m=0.5)`); HJ
+(p. 6) reportan 40 taladros sin contar el arranque, y esta regla da 56 en esa sección, cubierta por completo (el
+ejemplo imprime la comparación). Los valores impresos αe = 0,56 y Pw = 272 MPa (pp. 9-10) son erratas y no se usan. No está validada contra una voladura real.
 
 ## Convenciones
 

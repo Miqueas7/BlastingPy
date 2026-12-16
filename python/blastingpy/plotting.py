@@ -236,5 +236,5 @@ def plot_heading(holes, ax=None, *, damage_circles=True):
         ax.plot(q[:, 0], q[:, 1], color="tab:red", linestyle="--", linewidth=1)
     ax.set_aspect("equal")
     ax.set(xlabel="x (m)", ylabel="y (m)", title="Drift face")
-    ax.legend()
+    ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1))  # outside: inside it would cover holes
     return ax

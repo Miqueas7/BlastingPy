@@ -128,10 +128,12 @@ def test_heading_niosh_example(tmp_path, monkeypatch, capsys):
     pytest.importorskip("ezdxf")
     monkeypatch.setattr(sys, "argv", [str(EXAMPLE_7), str(tmp_path)])
     with warnings.catch_warnings():
-        warnings.simplefilter("error")  # the paper's drift is covered and uncrushed: no warning at all
+        warnings.simplefilter("error")  # the paper's section is covered and uncrushed: no warning at all
         runpy.run_path(str(EXAMPLE_7), run_name="__main__")
     assert (tmp_path / "face.dxf").is_file()
+    assert (tmp_path / "face.png").is_file()  # matplotlib is in the test environment
     lines = capsys.readouterr().out.splitlines()
-    for start in ("ANFO:", "Damage radius", "Contour:", "Holes by zone:", "Total", "HJ draws 40 holes", "Sequence:",
-                  "Charge", "DXF written"):
+    for start in ("ANFO:", "Damage radius", "Contour:", "Section:", "Holes by zone:", "Total",
+                  "HJ (p. 6) report 40 holes excluding the cut; this rule gives ", "Sequence:", "Charge",
+                  "DXF written", "Plot written"):
         assert any(line.startswith(start) for line in lines), start

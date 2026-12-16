@@ -17,7 +17,7 @@ using hd::Zone;
 namespace {
 void expect_rel(double actual, double expected, double rel) { EXPECT_NEAR(actual, expected, rel * std::fabs(expected)); }
 
-// Galería del artículo: 4,5 × 4,0 m, buffer a Rd = 0,5 cada 0,70 m, arrastres con Rd = 0,7.
+// Sección de prueba semicircular de 4,5 × 4,0 m: buffer a Rd = 0,5 cada 0,70 m, arrastres con Rd = 0,7.
 hd::LayoutParams paper_params() { return {0.5, 0.7, 0.7, 1.2, 0.5}; }
 
 // Distancia a la cadena perimetral: todos los lados menos el piso (el lado horizontal en y = y_floor).
@@ -383,7 +383,8 @@ TEST(HeadingLayout, NonConvexStillCovered) {
 }
 
 namespace {
-// Galería del artículo con arranque: buffer 0,5 / 0,7; arrastres 0,7 / 1,0; ayudas 0,5; arranque en (0; 1,4).
+// Sección de prueba semicircular de 4,5 × 4,0 m con arranque: buffer 0,5 / 0,7; arrastres 0,7 / 1,0; ayudas 0,5;
+// arranque en (0; 1,4).
 hd::LayoutParams paper_with_cut() {
     hd::LayoutParams p{0.5, 0.7, 0.7, 1.0, 0.5};
     p.cut = hd::Cut{{0.0, 1.4}, 102.0, {0.3, 0.55, 0.9, 1.4}};

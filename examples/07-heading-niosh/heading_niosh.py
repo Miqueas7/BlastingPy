@@ -1,11 +1,14 @@
 """Underground drift face end to end, after Hustrulid & Johnson (2008), NIOSH (HJ): pressures -> damage radius ->
-contour spacing -> layout -> delays by rings -> charge -> DXF.
+contour spacing -> layout -> delays by rings -> charge -> DXF and plot.
 
-Usage: python heading_niosh.py [output_directory]   (default: a temporary folder; the DXF is written there)
-Needs the extra dxf (pip install "blastingpy[dxf]"). The 4.5 x 4.0 m arched drift and the damage radii are the paper's;
-the explosives, rock strengths and delays below are invented for the illustration (no product data).
+Usage: python heading_niosh.py [output_directory]   (default: a temporary folder; the DXF and the PNG go there)
+Needs the extra dxf (pip install "blastingpy[dxf]"); the plot is drawn only if matplotlib is installed (extra viz).
+The drift section (HJ Fig. 1, p. 2: 4.5 m wide, 4.0 m walls and a segmental crown with a 0.5 m rise) and the damage
+radii by zone are the paper's; the explosives, rock strengths and delays below are invented for the illustration
+(no product data).
 """
 
+import importlib.util
 import pathlib
 import sys
 import tempfile
@@ -35,16 +38,20 @@ cs = heading.contour_spacing(hole_diameter_mm=45, tensile_strength_mpa=10.0,
 print(f"\nContour: wall pressure {wall['wall_pressure_mpa']:.0f} MPa, spacing {cs['spacing_m']:.2f} m "
       f"(maximum {cs['max_spacing_m']:.2f} m)")
 
-# 4. Layout by zones in the paper's 4.5 x 4.0 m arched drift, with the damage radii the paper uses by zone.
-outline = heading.section(4.5, 4.0, crown_radius_m=2.25)
+# 4. Layout by zones in the paper's section, with the damage radii the paper uses by zone. The crown is one circular
+#    arc through the wall tops and the apex: 4.5 m total height at the axis, 0.5 m rise, so 4.0 m walls.
+outline = heading.section(4.5, 4.5, shape="segmental", rise_m=0.5)
 cut = {"center": (0.0, 1.4), "relief_diameter_mm": 102.0, "squares_m": [0.3, 0.55, 0.9, 1.4]}
 holes = heading.layout(outline, hole_diameter_mm=45, buffer_rd_m=0.5, buffer_spacing_m=0.7, lifter_rd_m=0.7,
                        lifter_spacing_m=1.0, stoping_rd_m=0.5, cut=cut)
 counts = holes.groupby("zone").size().reindex(heading.ZONES)
-print("\nHoles by zone: " + ", ".join(f"{z} {n}" for z, n in counts.items()))
+print(f"\nSection: 4.5 m wide, 4.0 m walls, segmental crown with a 0.5 m rise, {holes.attrs['area_m2']:.1f} m2")
+print("Holes by zone: " + ", ".join(f"{z} {n}" for z, n in counts.items()))
 print(f"Total {len(holes)} holes ({int(holes['fill'].sum())} stoping holes added to close gaps), "
-      f"coverage {holes.attrs['coverage']:.3f}, section {holes.attrs['area_m2']:.1f} m2")
-print(f"HJ draws 40 holes by hand (p. 6); this rule gives {len(holes)}")
+      f"coverage {holes.attrs['coverage']:.3f}")
+# HJ count the holes without the cut (p. 6: 24 by Holmberg 1982, 40 by gas pressure): compare like with like.
+n = int((~holes["zone"].isin(["relief", "cut"])).sum())
+print(f"HJ (p. 6) report 40 holes excluding the cut; this rule gives {n}")
 
 # 5. Delays: half-second steps by rings, from the cut outward, as in the paper (p. 5). The times are yours.
 holes = heading.sequence(holes, delays_s={"cut": [0.0, 0.5, 1.0, 1.5], "stoping": [2.0, 2.5, 3.0], "buffer": [3.5],
@@ -64,3 +71,17 @@ print(f"Charge {holes.attrs['total_charge_kg']:.1f} kg, powder factor {holes.att
 # 7. DXF: section, holes by zone, labels, tie-in by delay and damage circles.
 heading.to_dxf(holes, out / "face.dxf", damage_circles=True)
 print(f"DXF written to {out / 'face.dxf'}")
+
+# 8. Plot of the face (holes by zone, damage circles, last cut square), only if matplotlib is installed.
+if importlib.util.find_spec("matplotlib"):
+    import matplotlib
+
+    matplotlib.use("Agg")  # file only, no window
+    import matplotlib.pyplot as plt
+
+    from blastingpy import plotting
+
+    ax = plotting.plot_heading(holes)
+    ax.figure.savefig(out / "face.png", dpi=150)
+    plt.close(ax.figure)
+    print(f"Plot written to {out / 'face.png'}")
