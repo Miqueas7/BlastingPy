@@ -5,13 +5,16 @@
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
 #include "blastingpy/airblast.hpp"
 #include "blastingpy/attenuation.hpp"
 #include "blastingpy/criteria_curve.hpp"
 #include "blastingpy/flyrock.hpp"
+#include "blastingpy/heading.hpp"
 #include "blastingpy/least_squares.hpp"
 #include "blastingpy/method_info.hpp"
 #include "blastingpy/nearfield.hpp"
@@ -491,4 +494,132 @@ NB_MODULE(_blastingpy_core, m) {
             nb::arg("hole_delay_ms"), nb::arg("row_delay_ms"), nb::arg("start") = pattern::StartSide::Left,
             nb::arg("apex_hole_id") = -1,
             "Nominal firing time (ms) of each hole, in input order. Rows must be numbered 0, 1, 2... without gaps.");
+
+    nb::module_ hd = m.def_submodule(
+        "_heading", "Underground heading by gas pressure (Hustrulid & Johnson 2008, NIOSH): detonation, explosion and "
+                    "borehole-wall pressures, damage radius and contour spacing.");
+    hd.def("detonation_pressure_mpa", &heading::detonation_pressure_mpa, nb::arg("explosive_density_kg_m3"),
+           nb::arg("vod_km_s"), "Pd = rho D^2 / 4 (HJ p. 7, eq. 1). MPa.");
+    hd.def("explosion_pressure_mpa", &heading::explosion_pressure_mpa, nb::arg("explosive_density_kg_m3"),
+           nb::arg("vod_km_s"), "Pe = rho D^2 / 8 (HJ p. 7, eq. 3). MPa.");
+    hd.def("detonation_pressure_info", &heading::detonation_pressure_info, "MethodInfo of Pd (HJ p. 7, eq. 1).");
+    hd.def("explosion_pressure_info", &heading::explosion_pressure_info, "MethodInfo of Pe (HJ p. 7, eq. 3).");
+    hd.def("contour_spacing_info", &heading::contour_spacing_info,
+           "MethodInfo of the contour spacing (HJ p. 14, eqs. 27-28).");
+    nb::class_<heading::WallPressure>(hd, "WallPressure",
+                                      "Wall pressure with co-volume (NaN outside its range) and ideal (MPa); specific "
+                                      "volumes and co-volumes in cm3/g.")
+        .def_ro("pw_mpa", &heading::WallPressure::pw_mpa)
+        .def_ro("pw_ideal_mpa", &heading::WallPressure::pw_ideal_mpa)
+        .def_ro("v_e", &heading::WallPressure::v_e)
+        .def_ro("v_h", &heading::WallPressure::v_h)
+        .def_ro("alpha_e", &heading::WallPressure::alpha_e)
+        .def_ro("alpha_h", &heading::WallPressure::alpha_h)
+        .def_ro("info", &heading::WallPressure::info);
+    hd.def("wall_pressure", &heading::wall_pressure, nb::arg("explosion_pressure_mpa"),
+           nb::arg("explosive_density_kg_m3"), nb::arg("hole_diameter_mm"), nb::arg("charge_diameter_mm"),
+           "Pressure on the borehole wall (HJ pp. 9-10, eqs. 7, 8, 10, 12-13).");
+    nb::class_<heading::DamageRadius>(hd, "DamageRadius", "Damage radius (m), its ratio to the hole radius and info.")
+        .def_ro("rd_m", &heading::DamageRadius::rd_m)
+        .def_ro("rd_over_rh", &heading::DamageRadius::rd_over_rh)
+        .def_ro("info", &heading::DamageRadius::info);
+    hd.def("rd_ash", &heading::rd_ash, nb::arg("hole_diameter_mm"), nb::arg("k_b"), "Rd = K_B rh (HJ p. 11, eq. 17).");
+    hd.def("rd_energy", &heading::rd_energy, nb::arg("hole_diameter_mm"), nb::arg("explosive_density_kg_m3"),
+           nb::arg("weight_strength_anfo"), nb::arg("rock_density_kg_m3"), nb::arg("anfo_density_kg_m3") = 820.0,
+           "Damage radius by energy (HJ p. 11, eq. 19).");
+    hd.def("rd_pressure", &heading::rd_pressure, nb::arg("hole_diameter_mm"), nb::arg("explosive_pressure_mpa"),
+           nb::arg("anfo_pressure_mpa"), nb::arg("rock_density_kg_m3"),
+           "Damage radius by pressure (HJ p. 12, eq. 20).");
+    hd.def(
+        "_require_rock_density", [](double v) { heading::detail::require_rock_density(v, "rock_density_kg_m3"); },
+        nb::arg("value"), "Raises ValueError unless the rock density is within [1000, 6000] kg/m3.");
+    hd.def(
+        "_require_hole_diameter", [](double v) { validation::require_positive(v, "hole_diameter_mm"); },
+        nb::arg("value"), "Raises ValueError unless the hole diameter is finite and > 0.");
+    hd.def("contour_spacing_m", &heading::contour_spacing_m, nb::arg("hole_diameter_mm"), nb::arg("wall_pressure_mpa"),
+           nb::arg("tensile_strength_mpa"), "S = 2 rh (Pw + st) / st (HJ p. 14, eq. 27). m.");
+    hd.def("contour_spacing_max_m", &heading::contour_spacing_max_m, nb::arg("hole_diameter_mm"), nb::arg("ucs_mpa"),
+           nb::arg("tensile_strength_mpa"), "Eq. 27 with Pw = sc (HJ p. 14, eq. 28). m.");
+
+    // Geometría del frente. Los polígonos entran y salen como listas de pares (x, y); el envoltorio Python arma arrays.
+    using XY = std::pair<double, double>;
+    const auto to_points = [](const std::vector<XY>& v) {
+        std::vector<pattern::Point> out;
+        for (const auto& q : v) out.push_back({q.first, q.second});
+        return out;
+    };
+    const auto to_xy = [](const std::vector<pattern::Point>& v) {
+        std::vector<XY> out;
+        for (const auto& q : v) out.emplace_back(q.x, q.y);
+        return out;
+    };
+    nb::enum_<heading::Zone>(hd, "Zone", "Zone of a face hole.")
+        .value("Relief", heading::Zone::Relief)
+        .value("Cut", heading::Zone::Cut)
+        .value("Stoping", heading::Zone::Stoping)
+        .value("Buffer", heading::Zone::Buffer)
+        .value("Contour", heading::Zone::Contour)
+        .value("Lifter", heading::Zone::Lifter);
+    nb::class_<heading::FaceHole>(hd, "FaceHole", "A face hole: id, zone, cut square (-1 outside), position, Rd (m), flags.")
+        .def_ro("id", &heading::FaceHole::id)
+        .def_ro("zone", &heading::FaceHole::zone)
+        .def_ro("square", &heading::FaceHole::square)
+        .def_ro("x", &heading::FaceHole::x)
+        .def_ro("y", &heading::FaceHole::y)
+        .def_ro("rd_m", &heading::FaceHole::rd_m)
+        .def_ro("charged", &heading::FaceHole::charged)
+        .def_ro("fill", &heading::FaceHole::fill);
+    nb::class_<heading::FaceLayout>(hd, "FaceLayout", "Face holes, area, coverage and what the layout left uncovered.")
+        .def_ro("holes", &heading::FaceLayout::holes)
+        .def_ro("area_m2", &heading::FaceLayout::area_m2)
+        .def_ro("coverage", &heading::FaceLayout::coverage)
+        .def_ro("uncovered_m2", &heading::FaceLayout::uncovered_m2)
+        .def_ro("contour_over_ids", &heading::FaceLayout::contour_over_ids)
+        .def_ro("fill_cap_hit", &heading::FaceLayout::fill_cap_hit)
+        .def_prop_ro("uncovered", [to_xy](const heading::FaceLayout& l) { return to_xy(l.uncovered); })
+        .def_prop_ro("cut_square", [to_xy](const heading::FaceLayout& l) { return to_xy(l.cut_square); });
+    hd.def(
+        "section",
+        [to_xy](double width_m, double height_m, double crown_radius_m, const std::string& shape, double resolution_m,
+                double rise_m) {
+            const auto s = shape == "arched"      ? heading::Shape::Arched
+                           : shape == "segmental" ? heading::Shape::Segmental
+                           : shape == "rectangular"
+                               ? heading::Shape::Rectangular
+                               : throw std::invalid_argument(
+                                     "Domain error [BlastingPy]: parameter 'shape' must be one of ['arched', "
+                                     "'rectangular', 'segmental']");
+            return to_xy(heading::section(width_m, height_m, crown_radius_m, s, resolution_m, rise_m));
+        },
+        nb::arg("width_m"), nb::arg("height_m"), nb::arg("crown_radius_m"), nb::arg("shape"),
+        nb::arg("resolution_m") = 0.05, nb::arg("rise_m") = validation::unset,
+        "Drift section ('arched', 'rectangular' or 'segmental'), floor at y = 0, counter-clockwise, open.");
+    hd.def(
+        "coverage",
+        [to_points, to_xy](const std::vector<XY>& outline, const std::vector<std::tuple<double, double, double>>& holes,
+                          double resolution_m, const std::vector<XY>& covered) {
+            std::vector<heading::FaceHole> hs;
+            for (const auto& [x, y, rd] : holes) hs.push_back({0, heading::Zone::Stoping, -1, x, y, rd, true, false});
+            const auto c = heading::coverage(to_points(outline), hs, resolution_m, to_points(covered));
+            return std::make_tuple(c.fraction, c.uncovered_m2, to_xy(c.uncovered));
+        },
+        nb::arg("outline"), nb::arg("holes"), nb::arg("resolution_m") = 0.02, nb::arg("covered") = std::vector<XY>{},
+        "Coverage by damage circles (x, y, rd): (fraction, uncovered_m2, uncovered points).");
+    hd.def(
+        "layout",
+        [to_points](const std::vector<XY>& outline, double buffer_rd_m, double buffer_spacing_m, double lifter_rd_m,
+                    double lifter_spacing_m, double stoping_rd_m, std::optional<double> contour_spacing_m,
+                    std::optional<XY> cut_center, double relief_diameter_mm, const std::vector<double>& squares_m,
+                    int fill_cap) {
+            heading::LayoutParams p{buffer_rd_m, buffer_spacing_m, lifter_rd_m, lifter_spacing_m, stoping_rd_m};
+            if (contour_spacing_m) p.contour_spacing_m = *contour_spacing_m;
+            if (cut_center)
+                p.cut = heading::Cut{{cut_center->first, cut_center->second}, relief_diameter_mm, squares_m};
+            p.fill_cap = fill_cap;
+            return heading::layout(to_points(outline), p);
+        },
+        nb::arg("outline"), nb::arg("buffer_rd_m"), nb::arg("buffer_spacing_m"), nb::arg("lifter_rd_m"),
+        nb::arg("lifter_spacing_m"), nb::arg("stoping_rd_m"), nb::arg("contour_spacing_m").none(),
+        nb::arg("cut_center").none(), nb::arg("relief_diameter_mm"), nb::arg("squares_m"), nb::arg("fill_cap"),
+        "Face layout by zones (relief, cut, stoping, buffer, contour, lifters).");
 }

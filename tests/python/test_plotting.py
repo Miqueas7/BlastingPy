@@ -263,3 +263,50 @@ def test_compliance_legend_stays_inside_its_axes_in_a_grid():
     for ax in axes:
         box, frame = ax.get_legend().get_window_extent(renderer), ax.get_window_extent(renderer)
         assert frame.x0 <= box.x0 and box.x1 <= frame.x1 and frame.y0 <= box.y0 and box.y1 <= frame.y1
+
+
+# --- plot_heading: el frente subterráneo ---------------------------------------------------------------------------
+
+from blastingpy import heading  # noqa: E402
+from blastingpy.plotting import plot_heading  # noqa: E402
+
+_FACE = dict(hole_diameter_mm=45, buffer_rd_m=0.5, buffer_spacing_m=0.7, lifter_rd_m=0.7, lifter_spacing_m=1.0,
+             stoping_rd_m=0.5, cut={"center": (0.0, 1.4), "relief_diameter_mm": 102.0,
+                                    "squares_m": [0.3, 0.55, 0.9, 1.4]})
+
+
+@pytest.fixture(scope="module")
+def face():
+    return heading.layout(heading.section(4.5, 4.0), **_FACE)
+
+
+def test_plot_heading_draws_outline_holes_circles_and_cut_square(face):
+    ax = plot_heading(face)
+    assert isinstance(ax, plt.Axes)
+    zones = [z for z in heading.ZONES if (face["zone"] == z).any()]
+    assert len(ax.collections) == len(zones)  # one marker set per zone
+    assert sum(len(c.get_offsets()) for c in ax.collections) == len(face)
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == zones
+    sizes = {t.get_text(): c.get_sizes()[0] for t, c in zip(ax.get_legend().get_texts(), ax.collections)}
+    assert sizes["relief"] > max(s for z, s in sizes.items() if z != "relief")
+    circles = [p for p in ax.patches if isinstance(p, matplotlib.patches.Circle)]
+    assert len(circles) == ((face["rd_m"] > 0) & (face["zone"] != "relief")).sum()
+    assert not any(c.get_fill() for c in circles)
+    assert len(ax.lines) == 2  # outline and the last cut square, both closed
+    outline, square = ax.lines
+    assert len(outline.get_xydata()) == len(face.attrs["outline"]) + 1
+    assert square.get_linestyle() == "--" and len(square.get_xydata()) == 5
+    assert ax.get_aspect() == 1.0 and ax.get_xlabel() == "x (m)" and ax.get_ylabel() == "y (m)"
+
+
+def test_plot_heading_without_damage_circles_and_into_given_ax(face):
+    _, ax = plt.subplots()
+    assert plot_heading(face, ax, damage_circles=False) is ax
+    assert not ax.patches
+
+
+def test_plot_heading_needs_a_layout(face):
+    with pytest.raises(ValueError, match=r"Domain error \[BlastingPy\]: parameter 'holes'.*outline"):
+        plot_heading(pd.DataFrame(face[["x_m", "y_m"]].to_numpy(), columns=["x_m", "y_m"]))
+    with pytest.raises(ValueError, match=r"Domain error \[BlastingPy\]: parameter 'holes'.*rd_m"):
+        plot_heading(face.drop(columns="rd_m"))

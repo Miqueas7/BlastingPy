@@ -12,10 +12,11 @@ checks the result against a regulatory criterion, stating the edition, table, ma
 **Documentation: <https://miqueas.dev/blastingpy>** (guide, methods, worked examples and API reference, in English
 and Spanish).
 
-**Status:** version 0.2.1. Its six blocks: events table, attenuation law, maximum charge and compliance verdict;
+**Status:** version 0.3.0. Its seven blocks: events table, attenuation law, maximum charge and compliance verdict;
 reading seismograph records (waveform, PPV, vector sum, frequency); airblast; flyrock (published range models, per-hole
 comparison and clearance distance); near-field vibration (Holmberg-Persson, Heelan, whole-blast simulation and its
-Monte Carlo); and the bench pattern (burden by several methods, hole layout, firing sequence, charge per hole and DXF).
+Monte Carlo); and the bench pattern (burden by several methods, hole layout, firing sequence, charge per hole and DXF); and the underground drift face by gas pressure (damage radius, contour
+spacing, layout by zones, delays by rings, charge and DXF).
 
 ## Install
 
@@ -312,6 +313,42 @@ published source. No partial row is added at the back: the outline is the limit 
 metres: a pattern over 1,000,000 holes or rows is refused (usually an outline drawn in mm), and
 `io.read_dxf_outline` warns when the DXF header (`$INSUNITS`) gives other units.
 
+## Underground drift face
+
+`blastingpy.heading` designs a drift face by gas pressure, after Hustrulid & Johnson (2008), NIOSH: explosion, detonation
+and borehole-wall pressures, the damage radius by three methods side by side (Ash, energy, pressure), the contour hole
+spacing, a layout by zones (relief, cut, stoping, buffer, contour, lifters) checked by the coverage of the section by
+damage circles, delays by rings from the cut outward, the charge by zone, a DXF and a plot of the face. The DXF needs
+the extra `dxf` and the plot (`plotting.plot_heading`) the extra `viz`. `section` builds arched (semicircular by
+default), rectangular and segmental crowns (`shape="segmental", rise_m=...`: one arc through the wall tops and the
+apex); any other section is given as a polygon or read from a DXF with `io.read_dxf_outline`.
+
+```python
+from blastingpy import heading, plotting
+
+outline = heading.section(4.5, 4.0, crown_radius_m=2.25)                     # arched drift, m
+cut = {"center": (0.0, 1.4), "relief_diameter_mm": 102.0, "squares_m": [0.3, 0.55, 0.9, 1.4]}
+holes = heading.layout(outline, hole_diameter_mm=45, buffer_rd_m=0.5, buffer_spacing_m=0.7, lifter_rd_m=0.7,
+                       lifter_spacing_m=1.0, stoping_rd_m=0.5, cut=cut)      # one row per hole, coverage in attrs
+holes = heading.sequence(holes, delays_s={"cut": [0.0, 0.5, 1.0, 1.5], "stoping": [2.0, 2.5, 3.0], "buffer": [3.5],
+                                          "contour": [4.0], "lifter": [4.5]})
+anfo = {"charge_length_m": 2.0, "charge_diameter_mm": 45.0, "explosive_density_kg_m3": 820.0, "vod_km_s": 3.9}
+holes = heading.charge(holes, hole_length_m=2.4, advance_m=2.2, charges={z: anfo for z in
+                       ("cut", "stoping", "buffer", "contour", "lifter")})   # your own explosive data
+heading.to_dxf(holes, "face.dxf")                                            # needs blastingpy[dxf]
+plotting.plot_heading(holes)                                                 # needs blastingpy[viz]
+```
+
+**Verification.** The pressure and damage-radius formulas and the contour spacing are Primary: they follow Hustrulid &
+Johnson (2008) with the page and equation recorded in each result. The co-volume relation of the wall pressure comes
+from later authors (Hustrulid 2007) and is marked PrimaryLaterAuthors. The layout geometry (the zones, the cut squares,
+the gap fill), the rings and the charge are the library's own design rules, not formulas of the paper. HJ's drift
+(Fig. 1, p. 2) is 4.5 m wide with 4.0 m walls and a segmental crown with a 0.5 m rise, about 19.5 m2
+(`section(4.5, 4.5, shape="segmental", rise_m=0.5)`); HJ (p. 6) report 40 holes excluding the cut, and this rule
+gives 56 on that section, fully covered (the example prints the comparison). The paper's printed
+alpha_e = 0.56 and Pw = 272 MPa (pp. 9-10) are errata and are not used. Not validated against a blast. A complete
+example is in `examples/07-heading-niosh/` of the source distribution.
+
 ## Conventions
 
 - **Units.** Inside the library everything is SI: m, kg, mm/s, Hz. `read_events(units="imperial")` (or a dict per
@@ -414,7 +451,7 @@ If BlastingPy helps your work, please cite it (the metadata is in `CITATION.cff`
 source distribution):
 
 > Quintanilla Ventura, M. (2026). *BlastingPy: blast vibration, airblast, flyrock and near-field analysis for mining*
-> (version 0.2.1) [Computer software]. https://doi.org/10.5281/zenodo.25163543
+> (version 0.3.0) [Computer software]. https://doi.org/10.5281/zenodo.25163543
 
 Each result also records the method and source it follows (`MethodInfo`); cite that original source as well.
 

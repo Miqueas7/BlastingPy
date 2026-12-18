@@ -20,6 +20,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from . import _dxf
 from ._blastingpy_core import _pattern as _pt
 from .flyrock import linear_charge
 
@@ -258,21 +259,10 @@ def to_dxf(holes: pd.DataFrame, path, *, outline, crest, diameter_mm: float | No
         raise _error("layers_by", "'delay' needs the column 'delay_ms' (run sequence first)")
     if not (_number(text_height_m) and text_height_m > 0):
         raise _error("text_height_m", f"must be finite and > 0. Received: {text_height_m!r}")
-    names = {"outline": "CONTORNO", "crest": "CRESTA", "text": "TEXTO", "tie": "AMARRE",
-             "prefix": "FILA_" if layers_by == "row" else "RETARDO_"}
-    from ezdxf.lldxf.validator import is_valid_layer_name
-    for key, value in (layer_names or {}).items():
-        if key not in names:
-            raise _error("layer_names", f"has an unknown key {key!r}. Keys: {list(names)}")
-        if not (isinstance(value, str) and value and is_valid_layer_name(value)):
-            raise _error("layer_names", f"[{key!r}]: {value!r} is not a valid DXF layer name (no <>/\\\":;?*|=`)")
-        names[key] = value
-    if "diameter_mm" in holes.columns:
-        diam = holes["diameter_mm"].to_numpy(dtype=float)
-    elif diameter_mm is not None and _number(diameter_mm) and diameter_mm > 0:
-        diam = np.full(len(holes), float(diameter_mm))
-    else:
-        raise _error("diameter_mm", "is required when holes has no 'diameter_mm' column (finite and > 0)")
+    defaults = {"outline": "CONTORNO", "crest": "CRESTA", "text": "TEXTO", "tie": "AMARRE",
+                "prefix": "FILA_" if layers_by == "row" else "RETARDO_"}
+    names = _dxf.layer_names(defaults, layer_names)
+    diam = _dxf.diameters(holes, diameter_mm)
     doc = ezdxf.new("R2010")
     msp = doc.modelspace()
     msp.add_lwpolyline(_points_xy("outline", outline), close=True, dxfattribs={"layer": names["outline"]})
@@ -296,9 +286,4 @@ def to_dxf(holes: pd.DataFrame, path, *, outline, crest, diameter_mm: float | No
             for b in branches:
                 if len(b) > 1:
                     msp.add_lwpolyline(list(zip(b["x_m"], b["y_m"])), dxfattribs={"layer": names["tie"]})
-    # ezdxf does not create the layer table entries by itself; sorted so the same pattern gives the same layers and
-    # entities in the same order (ezdxf still stamps a new date and GUIDs on each file)
-    for name in sorted({e.dxf.layer for e in msp}):
-        if name not in doc.layers:
-            doc.layers.add(name)
-    doc.saveas(path)
+    _dxf.finish(doc, msp, path)

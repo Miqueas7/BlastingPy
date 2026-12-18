@@ -5,8 +5,8 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "blastingpy"
 dynamic = ["readme"]
-version = "0.2.1"
-description = "Blast vibration, airblast, flyrock and near-field analysis for mining. C++ core, Python API"
+version = "0.3.0"
+description = "Blast vibration, airblast, flyrock, near-field analysis and underground drift face design for mining. C++ core, Python API"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
@@ -28,6 +28,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 
 [project.urls]
@@ -54,9 +55,9 @@ wheel.packages = ["python/blastingpy"]
 testpaths = ["tests/python"]
 
 [tool.cibuildwheel]
-build = "cp310-* cp311-* cp312-* cp313-* cp314-*"
+build = "cp310-* cp311-* cp312-* cp313-* cp314-* cp315-*"
 # 32 bits fuera: numpy, pandas y matplotlib, que piden las pruebas, ya no publican ruedas de 32 bits
-skip = "pp* *-musllinux* *-win32 *_i686"
+skip = "*-musllinux* *-win32 *_i686"
 test-requires = "pytest hypothesis openpyxl matplotlib ezdxf numpy pandas"
 test-command = "pytest {project}/tests/python -q -p no:cacheprovider"
 
