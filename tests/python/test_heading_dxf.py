@@ -76,6 +76,21 @@ def test_heading_dxf_tie_opens_at_the_floor(face, tmp_path):
     assert np.hypot(*np.diff(tie, axis=0).T).max() <= PAPER["buffer_spacing_m"] + 1e-9
 
 
+def test_heading_dxf_ties_have_no_jump_across_the_face(tmp_path):
+    face = heading.layout(heading.section(4.5, 4.0, crown_radius_m=2.25), cut=CUT, contour_spacing_m=0.9, **PAPER)
+    seq = heading.sequence(face, delays_s=DELAYS)
+    f = tmp_path / "amarre.dxf"
+    heading.to_dxf(seq, f)
+    ties = [np.array(p.get_points("xy")) for p in _read(f).query('LWPOLYLINE[layer=="AMARRE"]')]
+    spacing = {"lifter": PAPER["lifter_spacing_m"], "buffer": PAPER["buffer_spacing_m"], "contour": 0.9}
+    for zone, nominal in spacing.items():
+        pts = seq[seq["zone"] == zone]
+        for _, g in pts.groupby("delay_s"):
+            want = sorted(zip(g["x_m"].round(6), g["y_m"].round(6)))
+            tie = next(t for t in ties if sorted(zip(t[:, 0].round(6), t[:, 1].round(6))) == want)
+            assert np.hypot(*np.diff(tie, axis=0).T).max() <= 1.5 * nominal, zone
+
+
 def test_heading_dxf_layer_names(face, tmp_path):
     f = tmp_path / "capas.dxf"
     heading.to_dxf(face, f, layer_names={"section": "SEC", "cut": "CUT"})
