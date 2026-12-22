@@ -52,6 +52,12 @@ print(f"Total {len(holes)} holes ({int(holes['fill'].sum())} stoping holes added
 # HJ count the holes without the cut (p. 6: 24 by Holmberg 1982, 40 by gas pressure): compare like with like.
 n = int((~holes["zone"].isin(["relief", "cut"])).sum())
 print(f"HJ (p. 6) report 40 holes excluding the cut; this rule gives {n}")
+# 0.3.1: the same face with the stoping holes in rows parallel to the buffer instead of the grid.
+rows = heading.layout(outline, hole_diameter_mm=45, buffer_rd_m=0.5, buffer_spacing_m=0.7, lifter_rd_m=0.7,
+                      lifter_spacing_m=1.0, stoping_rd_m=0.5, cut=cut, stoping="rows")
+n_rows = int((~rows["zone"].isin(["relief", "cut"])).sum())
+print(f"Stoping in rows: {n_rows} holes excluding the cut ({int(rows['fill'].sum())} fill instead of "
+      f"{int(holes['fill'].sum())}), coverage {rows.attrs['coverage']:.3f}")
 
 # 5. Delays: half-second steps by rings, from the cut outward, as in the paper (p. 5). The times are yours.
 holes = heading.sequence(holes, delays_s={"cut": [0.0, 0.5, 1.0, 1.5], "stoping": [2.0, 2.5, 3.0], "buffer": [3.5],

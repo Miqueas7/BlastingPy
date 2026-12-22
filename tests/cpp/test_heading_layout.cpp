@@ -537,3 +537,23 @@ TEST(HeadingLayout, SmallStopingRdLeavesNoGapInsideLastSquare) {
     EXPECT_DOUBLE_EQ(c.fraction, lay.coverage);
     EXPECT_LT(hd::coverage(poly, lay.holes, 0.02).fraction, c.fraction);
 }
+
+// 0.3.1: ayudas en filas paralelas al buffer. Cubren, quedan lejos de las paredes y separadas, y necesitan menos
+// relleno que la red triangular en la galería del artículo (bóveda rebajada).
+TEST(HeadingLayout, StopingRowsCoverWithLessFill) {
+    const auto poly = hd::section(4.5, 4.5, 2.25, hd::Shape::Segmental, 0.05, 0.5);
+    auto p = paper_with_cut();
+    const auto grid = hd::layout(poly, p);
+    p.stoping_rows = true;
+    const auto rows = hd::layout(poly, p);
+    EXPECT_GE(rows.coverage, 0.999);
+    EXPECT_FALSE(rows.fill_cap_hit);
+    expect_separated(rows);
+    const auto fills = [](const hd::FaceLayout& l) {
+        return std::count_if(l.holes.begin(), l.holes.end(), [](const auto& h) { return h.fill; });
+    };
+    EXPECT_LT(fills(rows), fills(grid));
+    const auto stoping = of_zone(rows, Zone::Stoping);
+    ASSERT_GT(stoping.size(), static_cast<std::size_t>(fills(rows)));  // hay ayudas de las filas, no solo relleno
+    for (const auto& h : stoping) EXPECT_GE(chain_distance(poly, h.x, h.y), p.stoping_rd_m - 1e-6) << h.id;
+}

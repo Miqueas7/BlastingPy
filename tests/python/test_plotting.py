@@ -1,5 +1,6 @@
 import subprocess
 import sys
+import warnings
 
 import matplotlib
 
@@ -310,3 +311,17 @@ def test_plot_heading_needs_a_layout(face):
         plot_heading(pd.DataFrame(face[["x_m", "y_m"]].to_numpy(), columns=["x_m", "y_m"]))
     with pytest.raises(ValueError, match=r"Domain error \[BlastingPy\]: parameter 'holes'.*rd_m"):
         plot_heading(face.drop(columns="rd_m"))
+
+
+def test_plot_heading_legend_fits_in_its_own_figure():
+    with warnings.catch_warnings():  # this face leaves 0.001 m2 uncovered, beside the point here
+        warnings.simplefilter("ignore")
+        wide = heading.layout(heading.section(12.0, 5.0, shape="rectangular"), hole_diameter_mm=45, buffer_rd_m=0.5, buffer_spacing_m=0.7,
+                              lifter_rd_m=0.7, lifter_spacing_m=1.0, stoping_rd_m=0.7, stoping="rows",
+                              cut={"center": (0.0, 1.8), "relief_diameter_mm": 102.0, "squares_m": [0.3, 0.55, 0.9, 1.4]})
+    ax = plot_heading(wide)  # 12 m: without its own layout the legend ran 36 px past the right edge
+    fig = ax.figure
+    fig.canvas.draw()
+    box = ax.get_legend().get_window_extent()
+    assert box.x1 <= fig.bbox.x1 + 1 and box.y0 >= fig.bbox.y0 - 1
+    plt.close(fig)

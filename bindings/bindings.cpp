@@ -610,16 +610,17 @@ NB_MODULE(_blastingpy_core, m) {
         [to_points](const std::vector<XY>& outline, double buffer_rd_m, double buffer_spacing_m, double lifter_rd_m,
                     double lifter_spacing_m, double stoping_rd_m, std::optional<double> contour_spacing_m,
                     std::optional<XY> cut_center, double relief_diameter_mm, const std::vector<double>& squares_m,
-                    int fill_cap) {
+                    int fill_cap, bool stoping_rows) {
             heading::LayoutParams p{buffer_rd_m, buffer_spacing_m, lifter_rd_m, lifter_spacing_m, stoping_rd_m};
             if (contour_spacing_m) p.contour_spacing_m = *contour_spacing_m;
             if (cut_center)
                 p.cut = heading::Cut{{cut_center->first, cut_center->second}, relief_diameter_mm, squares_m};
             p.fill_cap = fill_cap;
+            p.stoping_rows = stoping_rows;
             return heading::layout(to_points(outline), p);
         },
         nb::arg("outline"), nb::arg("buffer_rd_m"), nb::arg("buffer_spacing_m"), nb::arg("lifter_rd_m"),
         nb::arg("lifter_spacing_m"), nb::arg("stoping_rd_m"), nb::arg("contour_spacing_m").none(),
         nb::arg("cut_center").none(), nb::arg("relief_diameter_mm"), nb::arg("squares_m"), nb::arg("fill_cap"),
-        "Face layout by zones (relief, cut, stoping, buffer, contour, lifters).");
+        nb::arg("stoping_rows") = false, "Face layout by zones (relief, cut, stoping, buffer, contour, lifters).");
 }

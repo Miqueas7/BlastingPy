@@ -135,5 +135,8 @@ def test_heading_niosh_example(tmp_path, monkeypatch, capsys):
     lines = capsys.readouterr().out.splitlines()
     for start in ("ANFO:", "Damage radius", "Contour:", "Section:", "Holes by zone:", "Total",
                   "HJ (p. 6) report 40 holes excluding the cut; this rule gives ", "Sequence:", "Charge",
-                  "DXF written", "Plot written"):
+                  "DXF written", "Plot written", "Stoping in rows:"):
         assert any(line.startswith(start) for line in lines), start
+    # the README quotes these counts on the paper's section: 56 with the grid, 52 with rows (5 fill instead of 14)
+    assert "HJ (p. 6) report 40 holes excluding the cut; this rule gives 56" in lines
+    assert any(line.startswith("Stoping in rows: 52 holes excluding the cut (5 fill instead of 14)") for line in lines)
