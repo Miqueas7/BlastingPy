@@ -190,6 +190,9 @@ inline double contour_spacing_max_m(double hole_diameter_mm, double ucs_mpa, dou
  *   taladro, empujado sobre la normal a Rd de la cadena si está más cerca, hasta fill_cap. Un punto que ninguna ayuda
  *   válida cubre (rincón de una hornacina), cuya ayuda caería dentro del último cuadrado del arranque o a menos de
  *   0,5·Rd de otro taladro queda sin cubrir, y la cobertura lo muestra.
+ * - Ayudas en filas (stoping_rows, 0.3.1): en vez de la red, filas sobre la curva del buffer llevada más adentro (la
+ *   primera donde se tocan las cuerdas de los círculos del buffer y de las ayudas, las demás cada 1,5·Rd), con paso
+ *   ≤ √3·Rd y medio paso corrido en las impares; mismos filtros que la red y el mismo relleno después.
  * Todo se calcula relativo a la esquina izquierda del piso para no perder precisión con UTM.
  */
 enum class Shape { Arched, Rectangular, Segmental };
@@ -217,6 +220,7 @@ struct LayoutParams {
     double contour_spacing_m = validation::unset;
     std::optional<Cut> cut;
     int fill_cap = 100;  // tope de ayudas de relleno
+    bool stoping_rows = false;  // ayudas en filas paralelas al buffer (0.3.1) en vez de la red triangular
 };
 struct FaceLayout {
     std::vector<FaceHole> holes;
@@ -736,6 +740,26 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
     for (const auto& q : local)
         lx0 = std::min(lx0, q.x), ly0 = std::min(ly0, q.y), lx1 = std::max(lx1, q.x), ly1 = std::max(ly1, q.y);
     std::vector<Local> grid;
+    const auto keep = [&](Point q) { return chain_dist(q) >= rs - tol && !in_other_circle(q) && !in_last_square(q); };
+    if (p.stoping_rows) {
+        // Filas paralelas al buffer (misma curva, más adentro). La primera, donde se tocan las cuerdas de los círculos
+        // del buffer (alto hb sobre su curva) y de las ayudas (rs/2 con paso √3·rs); las demás cada 1,5·rs. En cada
+        // fila, paso ≤ √3·rs repartido por igual: con los dos extremos en las pares, a medio paso en las impares
+        // (tresbolillo aproximado sobre la curva). Lo que no alcanzan las filas lo cierra el relleno.
+        const double hb = std::sqrt(std::max(0.0, p.buffer_rd_m * p.buffer_rd_m -
+                                                      p.buffer_spacing_m * p.buffer_spacing_m / 4));
+        double d = p.buffer_rd_m + hb + rs / 2;
+        for (int k = 0;; ++k, d += row) {
+            const auto c = detail::polyline(detail::buffer_curve(chain, d, p.lifter_rd_m, scale), 1e-12 * scale);
+            if (c.p.size() < 2 || c.s.back() <= tol) break;
+            const double L = c.s.back();
+            const int m = std::max(1, static_cast<int>(std::ceil(L / side - 1e-9)));
+            for (int j = 0; j <= m - k % 2; ++j) {
+                const Point q = detail::at(c, L * (j + 0.5 * (k % 2)) / m);
+                if (detail::inside(local, q.x, q.y) && keep(q)) grid.push_back({Zone::Stoping, q, rs, angle(q), 0});
+            }
+        }
+    } else
     for (auto j = static_cast<long>(std::floor((ly0 - cc.y) / row)); j <= std::ceil((ly1 - cc.y) / row); ++j) {
         const double shift = j % 2 != 0 ? side / 2 : 0.0, y = cc.y + row * double(j);
         for (auto i = static_cast<long>(std::floor((lx0 - cc.x - shift) / side));

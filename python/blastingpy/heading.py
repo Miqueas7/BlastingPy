@@ -213,7 +213,7 @@ _CUT_KEYS = ("center", "relief_diameter_mm", "squares_m")
 
 def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spacing_m: float, lifter_rd_m: float,
            lifter_spacing_m: float, stoping_rd_m: float, contour_spacing_m: float | None = None,
-           cut: dict | None = None, fill_cap: int = 100) -> pd.DataFrame:
+           cut: dict | None = None, fill_cap: int = 100, stoping: str = "grid") -> pd.DataFrame:
     """Face layout inside ``outline`` (an (n, 2) polygon in m, any orientation, open or closed; its lowest side must
     be horizontal: the floor), one row per hole.
 
@@ -224,8 +224,11 @@ def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spaci
     hole, else ``hole_diameter_mm``), ``charged`` and ``fill`` (a stoping hole added to close a gap). ``attrs``:
     ``area_m2``, ``coverage``, ``uncovered_m2``, ``outline``, ``cut_center`` (the section centroid without a cut),
     ``cut_square`` (corners of the last cut square, only with a cut) and ``warnings`` (a tuple; each is also a
-    ``UserWarning``). Warns when the coverage is below 1, with the uncovered area in m2, and when the two closest
-    holes (relief included) are nearer than 2 ``hole_diameter_mm``, naming them; nothing is moved or deleted.
+    ``UserWarning``). ``stoping`` places the stoping holes on a triangular ``"grid"`` from the cut centre (default)
+    or in ``"rows"`` parallel to the buffer curve, each about sqrt(3) * ``stoping_rd_m`` along the row and
+    1.5 * ``stoping_rd_m`` apart; fill holes close what either leaves uncovered. Warns when the coverage is below 1,
+    with the uncovered area in m2, and when the two closest holes (relief included) are nearer than 2
+    ``hole_diameter_mm``, naming them; nothing is moved or deleted.
     """
     pts = _xy("outline", outline)
     _need_numbers(hole_diameter_mm=hole_diameter_mm, buffer_rd_m=buffer_rd_m, buffer_spacing_m=buffer_spacing_m,
@@ -234,6 +237,8 @@ def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spaci
         _need_numbers(contour_spacing_m=contour_spacing_m)
     if not isinstance(fill_cap, (int, np.integer)) or isinstance(fill_cap, (bool, np.bool_)):
         raise _error("fill_cap", f"must be an integer. Received: {fill_cap!r}")
+    if stoping not in ("grid", "rows"):
+        raise _error("stoping", f"must be 'grid' or 'rows'. Received: {stoping!r}")
     _hd._require_hole_diameter(hole_diameter_mm)
     center, relief_d, squares = None, 0.0, []
     if cut is not None:
@@ -255,7 +260,7 @@ def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spaci
         if not all(map(math.isfinite, (*center, relief_d, *squares))):
             raise _error("cut", "values must be finite numbers")
     lay = _hd.layout(pts, buffer_rd_m, buffer_spacing_m, lifter_rd_m, lifter_spacing_m, stoping_rd_m,
-                     contour_spacing_m, center, relief_d, squares, fill_cap)
+                     contour_spacing_m, center, relief_d, squares, fill_cap, stoping == "rows")
     names = {h: z for z, h in zip(ZONES, ("Relief", "Cut", "Stoping", "Buffer", "Contour", "Lifter"))}
     rows = [{"hole_id": h.id, "zone": names[h.zone.name], "square": h.square, "x_m": h.x, "y_m": h.y, "rd_m": h.rd_m,
              "diameter_mm": relief_d if h.zone.name == "Relief" else hole_diameter_mm, "charged": h.charged,

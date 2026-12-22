@@ -13,7 +13,7 @@ magnitud y el método de frecuencia que usó.
 **Documentación: <https://miqueas.dev/blastingpy>** (guía, métodos, casos resueltos y referencia de la API, en español
 e inglés).
 
-**Estado:** versión 0.3.0. Sus siete bloques: tabla de eventos, ley de atenuación, carga máxima y veredicto de
+**Estado:** versión 0.3.1. Sus siete bloques: tabla de eventos, ley de atenuación, carga máxima y veredicto de
 cumplimiento; lectura de registros del sismógrafo (forma de onda, PPV, suma vectorial, frecuencia); sobrepresión de
 aire; proyección de rocas (modelos publicados de alcance, comparación por pozo y distancia de despeje); vibración en
 campo cercano (Holmberg-Persson, Heelan, simulación de la voladura completa y su Monte Carlo); y la malla de banco
@@ -329,7 +329,9 @@ buffer, contorno, arrastres) verificado con la cobertura de la sección por cír
 el arranque hacia afuera, la carga por zona, un DXF y un gráfico del frente. El DXF necesita el extra `dxf` y el
 gráfico (`plotting.plot_heading`), el extra `viz`. `section` arma bóveda (semicircular por omisión), rectangular y
 bóveda rebajada (`shape="segmental", rise_m=...`: un solo arco por los topes de los hastiales y la clave); cualquier
-otra sección se da como polígono o se lee de un DXF con `io.read_dxf_outline`. El código de ejemplo es el de la
+otra sección se da como polígono o se lee de un DXF con `io.read_dxf_outline`. Las ayudas van en una red triangular
+desde el arranque (por omisión) o, desde la 0.3.1, en filas paralelas al buffer (`stoping="rows"`), que dejan menos
+taladros de relleno. El código de ejemplo es el de la
 [sección en inglés](README.md); un ejemplo completo está en `examples/07-heading-niosh/` de la distribución fuente.
 
 **Verificación.** Las fórmulas de presión y de radio de daño y el espaciamiento del contorno son Primary: siguen a
@@ -337,8 +339,8 @@ Hustrulid y Johnson (2008), con la página y la ecuación en cada resultado. La 
 posteriores (Hustrulid 2007) y se marca PrimaryLaterAuthors. La geometría del reparto, los anillos y la carga son reglas
 de diseño de la librería, no fórmulas del artículo. La galería de HJ (Fig. 1, p. 2) tiene 4,5 m de ancho, hastiales de
 4,0 m y bóveda rebajada con 0,5 m de flecha, unos 19,5 m2 (`section(4.5, 4.5, shape="segmental", rise_m=0.5)`); HJ
-(p. 6) reportan 40 taladros sin contar el arranque, y esta regla da 56 en esa sección, cubierta por completo (el
-ejemplo imprime la comparación). Los valores impresos αe = 0,56 y Pw = 272 MPa (pp. 9-10) son erratas y no se usan. No está validada contra una voladura real.
+(p. 6) reportan 40 taladros sin contar el arranque, y esta regla da 56 en esa sección con la red y 52 con filas (5 de
+relleno en vez de 14), cubierta por completo en los dos casos (el ejemplo imprime la comparación). Los valores impresos αe = 0,56 y Pw = 272 MPa (pp. 9-10) son erratas y no se usan. No está validada contra una voladura real.
 
 ## Convenciones
 
@@ -443,7 +445,7 @@ Si BlastingPy te sirve en tu trabajo, cítala (los metadatos están en `CITATION
 distribución de código fuente):
 
 > Quintanilla Ventura, M. (2026). *BlastingPy: blast vibration, airblast, flyrock and near-field analysis for mining*
-> (versión 0.3.0) [Software]. https://doi.org/10.5281/zenodo.25163543
+> (versión 0.3.1) [Software]. https://doi.org/10.5281/zenodo.25163543
 
 Cada resultado registra además el método y la fuente que sigue (`MethodInfo`); cita también esa fuente original.
 

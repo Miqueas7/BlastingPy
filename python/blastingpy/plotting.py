@@ -213,6 +213,7 @@ def plot_heading(holes, ax=None, *, damage_circles=True):
         raise ValueError("Domain error [BlastingPy]: parameter 'holes' must be the DataFrame returned by "
                          f"heading.layout(): attrs['outline'] {'present' if outline is not None else 'missing'}, "
                          f"missing columns: {missing}")
+    own = ax is None
     ax = _axes(ax)
     from matplotlib.patches import Circle
 
@@ -237,4 +238,6 @@ def plot_heading(holes, ax=None, *, damage_circles=True):
     ax.set_aspect("equal")
     ax.set(xlabel="x (m)", ylabel="y (m)", title="Drift face")
     ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1))  # outside: inside it would cover holes
+    if own:  # a figure we made makes room for that legend; someone else's figure keeps its own layout
+        ax.figure.set_layout_engine("constrained")
     return ax

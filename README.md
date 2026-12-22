@@ -12,7 +12,7 @@ checks the result against a regulatory criterion, stating the edition, table, ma
 **Documentation: <https://miqueas.dev/blastingpy>** (guide, methods, worked examples and API reference, in English
 and Spanish).
 
-**Status:** version 0.3.0. Its seven blocks: events table, attenuation law, maximum charge and compliance verdict;
+**Status:** version 0.3.1. Its seven blocks: events table, attenuation law, maximum charge and compliance verdict;
 reading seismograph records (waveform, PPV, vector sum, frequency); airblast; flyrock (published range models, per-hole
 comparison and clearance distance); near-field vibration (Holmberg-Persson, Heelan, whole-blast simulation and its
 Monte Carlo); and the bench pattern (burden by several methods, hole layout, firing sequence, charge per hole and DXF); and the underground drift face by gas pressure (damage radius, contour
@@ -321,7 +321,9 @@ spacing, a layout by zones (relief, cut, stoping, buffer, contour, lifters) chec
 damage circles, delays by rings from the cut outward, the charge by zone, a DXF and a plot of the face. The DXF needs
 the extra `dxf` and the plot (`plotting.plot_heading`) the extra `viz`. `section` builds arched (semicircular by
 default), rectangular and segmental crowns (`shape="segmental", rise_m=...`: one arc through the wall tops and the
-apex); any other section is given as a polygon or read from a DXF with `io.read_dxf_outline`.
+apex); any other section is given as a polygon or read from a DXF with `io.read_dxf_outline`. The stoping holes go on
+a triangular grid from the cut (default) or, since 0.3.1, in rows parallel to the buffer (`stoping="rows"`), which
+leaves fewer fill holes to close gaps.
 
 ```python
 from blastingpy import heading, plotting
@@ -345,7 +347,8 @@ from later authors (Hustrulid 2007) and is marked PrimaryLaterAuthors. The layou
 the gap fill), the rings and the charge are the library's own design rules, not formulas of the paper. HJ's drift
 (Fig. 1, p. 2) is 4.5 m wide with 4.0 m walls and a segmental crown with a 0.5 m rise, about 19.5 m2
 (`section(4.5, 4.5, shape="segmental", rise_m=0.5)`); HJ (p. 6) report 40 holes excluding the cut, and this rule
-gives 56 on that section, fully covered (the example prints the comparison). The paper's printed
+gives 56 on that section with the grid and 52 with rows (5 fill holes instead of 14), fully covered either way (the
+example prints the comparison). The paper's printed
 alpha_e = 0.56 and Pw = 272 MPa (pp. 9-10) are errata and are not used. Not validated against a blast. A complete
 example is in `examples/07-heading-niosh/` of the source distribution.
 
@@ -451,7 +454,7 @@ If BlastingPy helps your work, please cite it (the metadata is in `CITATION.cff`
 source distribution):
 
 > Quintanilla Ventura, M. (2026). *BlastingPy: blast vibration, airblast, flyrock and near-field analysis for mining*
-> (version 0.3.0) [Computer software]. https://doi.org/10.5281/zenodo.25163543
+> (version 0.3.1) [Computer software]. https://doi.org/10.5281/zenodo.25163543
 
 Each result also records the method and source it follows (`MethodInfo`); cite that original source as well.
 

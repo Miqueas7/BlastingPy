@@ -149,6 +149,26 @@ def test_layout_paper_drift():
     assert list(h["hole_id"]) == list(range(1, len(h) + 1))
 
 
+def test_layout_stoping_rows_on_paper_section():
+    out = heading.section(4.5, 4.5, shape="segmental", rise_m=0.5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        grid = heading.layout(out, cut=CUT, **PAPER)
+        rows = heading.layout(out, cut=CUT, stoping="rows", **PAPER)
+    assert rows.attrs["coverage"] >= 0.999 and rows.attrs["warnings"] == ()
+    assert rows["fill"].sum() < grid["fill"].sum()
+    assert set(rows["zone"]) == set(heading.ZONES)
+    same = ["buffer", "contour", "lifter", "cut", "relief"]  # solo cambian las ayudas
+    pd.testing.assert_frame_equal(grid[grid["zone"].isin(same)][["zone", "x_m", "y_m"]].reset_index(drop=True),
+                                  rows[rows["zone"].isin(same)][["zone", "x_m", "y_m"]].reset_index(drop=True))
+
+
+@pytest.mark.parametrize("bad", ["row", "", None, 1])
+def test_layout_stoping_must_be_grid_or_rows(bad):
+    with pytest.raises(ValueError, match="parameter 'stoping'"):
+        heading.layout(heading.section(4.5, 4.0), cut=CUT, stoping=bad, **PAPER)
+
+
 def test_layout_small_stoping_rd_has_no_gap_in_last_square():
     out = heading.section(4.5, 4.0, crown_radius_m=2.25)
     with warnings.catch_warnings():
