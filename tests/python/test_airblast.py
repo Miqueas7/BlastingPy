@@ -324,6 +324,19 @@ def test_cslow_highwall_range_ends_near_345():
     assert any("extrapolation" in x for x in airblast.predict_published(eq, 160.0, 1.0).warnings)
 
 
+def test_catalog_law_keeps_its_warnings_in_the_generic_functions():
+    # published(id).law in predict / max_charge / distance_for lost the C-slow note and the range check
+    law = airblast.published("USBM-RI8485/coal-highwall/c-slow").law
+    m = airblast.max_charge(law, 500.0, airblast.from_db(133.0), Level.Median)
+    assert any("C-weighted slow level" in w for w in m.warnings) and any("extrapolation" in w for w in m.warnings)
+    d = airblast.distance_for(law, 100.0, airblast.from_db(133.0), Level.Median)
+    assert any("C-weighted slow level" in w for w in d.warnings)
+    p = airblast.predict(law, 120.0, 1.0, Level.Median)
+    assert any("C-weighted slow level" in w for w in p.warnings) and not any("extrapolation" in w for w in p.warnings)
+    own = airblast.make_site_law(20000.0, 1.2)
+    assert not any("C-weighted" in w for w in airblast.predict(own, 400.0, 100.0, Level.Median).warnings)
+
+
 def test_make_site_law_airblast():
     law = airblast.make_site_law(20000.0, 1.2, sigma=0.05)
     assert law.info.method_id == "AIR-CBRT-USER" and law.info.verification == core.Verification.UserDefined
