@@ -157,8 +157,15 @@ def list_profiles() -> list[str]:
     return sorted(_profile_files())
 
 
+_UNITS = {"velocity": ("mm/s", "in/s"), "distance": ("m", "ft"), "charge": ("kg", "lb"), "displacement": ("mm", "in")}
+
+
 def _unit(units: dict, quantity: str, where: str) -> str:
-    return _key(units, quantity, f"{where}'units' ")
+    unit = _key(units, quantity, f"{where}'units' ")
+    if unit not in _UNITS[quantity]:
+        raise _error("profile", f"{where}'units' '{quantity}' must be one of {list(_UNITS[quantity])}. Received: "
+                                f"{unit!r}")
+    return unit
 
 
 def _segments(raw: list, units: dict, where: str) -> tuple:
@@ -243,6 +250,8 @@ def _build(data: dict, user: bool) -> Profile:
     if quantity not in _QUANTITIES:
         raise _error("profile", f"'quantity' must be one of {list(_QUANTITIES)}. Received: {quantity!r}")
     units = _key(data, "units", "")
+    for q in set(_UNITS) & set(units if isinstance(units, dict) else ()):
+        _unit(units, q, "")  # every declared unit, also the charge one that only max_charge_unmonitored reads
     criteria = {}
     for raw in _key(data, "criteria", ""):
         c = _criterion(raw, units, user, profile_id)

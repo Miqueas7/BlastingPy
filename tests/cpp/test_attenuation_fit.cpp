@@ -321,3 +321,18 @@ TEST(MakeSiteLaw, InfoOverride) {
     EXPECT_EQ(f.info.source, info.source);
     EXPECT_EQ(make_site_law(Law::CubeRoot, 1000.0, 0.711).info.verification, Verification::UserDefined);
 }
+
+// BIVDEP (2019), p. 4, punto 18: R² no menor de 0,70 para una aproximación confiable; menos no invalida los datos.
+TEST(FitSiteLaw, WarnsLowRSquared) {
+    Events e;
+    for (int i = 0; i < 30; ++i) {
+        e.d.push_back(50.0 + 10.0 * i);
+        e.w.push_back(100.0);
+        e.v.push_back(1000.0 * std::pow(e.d.back() / 10.0, -1.6) * (i % 2 ? 3.0 : 1.0 / 3.0));  // dispersión de ×9
+    }
+    const auto f = fit_site_law(e.d, e.w, e.v, Law::SquareRoot);
+    ASSERT_LT(f.r_squared, 0.70);
+    EXPECT_TRUE(has(f.warnings, "R^2"));
+    EXPECT_TRUE(has(f.warnings, "BIVDEP"));
+}
+

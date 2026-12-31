@@ -432,6 +432,15 @@ TEST(HeadingLayout, CutOutsideThrows) {
                        "the cut square 1 does not fit in the section");
 }
 
+TEST(HeadingLayout, CutCenterOutsideANonConvexOutlineThrows) {
+    // A 0,1 m slot from the left wall reaches the center; the corners of a 0,3 m square stay inside the section.
+    const std::vector<Point> slot{{-2.25, 0}, {2.25, 0}, {2.25, 4}, {-2.25, 4}, {-2.25, 1.45}, {0.05, 1.45},
+                                  {0.05, 1.35}, {-2.25, 1.35}};
+    auto p = paper_with_cut();
+    p.cut->squares_m = {0.3};
+    expect_throws_with([&] { hd::layout(slot, p); }, "center is outside the outline");
+}
+
 TEST(HeadingLayout, PaperDriftIsFullyCovered) {
     const auto poly = hd::section(4.5, 4.0, 2.25, hd::Shape::Arched);
     const auto lay = hd::layout(poly, paper_with_cut());
@@ -536,4 +545,53 @@ TEST(HeadingLayout, SmallStopingRdLeavesNoGapInsideLastSquare) {
     const auto c = hd::coverage(poly, lay.holes, 0.02, lay.cut_square);
     EXPECT_DOUBLE_EQ(c.fraction, lay.coverage);
     EXPECT_LT(hd::coverage(poly, lay.holes, 0.02).fraction, c.fraction);
+}
+
+// 0.3.1: ayudas en filas paralelas al buffer. Cubren, quedan lejos de las paredes y separadas, y necesitan menos
+// relleno que la red triangular en la galería del artículo (bóveda rebajada).
+TEST(HeadingLayout, StopingRowsCoverWithLessFill) {
+    const auto poly = hd::section(4.5, 4.5, 2.25, hd::Shape::Segmental, 0.05, 0.5);
+    auto p = paper_with_cut();
+    const auto grid = hd::layout(poly, p);
+    p.stoping_rows = true;
+    const auto rows = hd::layout(poly, p);
+    EXPECT_GE(rows.coverage, 0.999);
+    EXPECT_FALSE(rows.fill_cap_hit);
+    expect_separated(rows);
+    const auto fills = [](const hd::FaceLayout& l) {
+        return std::count_if(l.holes.begin(), l.holes.end(), [](const auto& h) { return h.fill; });
+    };
+    EXPECT_LT(fills(rows), fills(grid));
+    const auto stoping = of_zone(rows, Zone::Stoping);
+    ASSERT_GT(stoping.size(), static_cast<std::size_t>(fills(rows)));  // hay ayudas de las filas, no solo relleno
+    for (const auto& h : stoping) EXPECT_GE(chain_distance(poly, h.x, h.y), p.stoping_rd_m - 1e-6) << h.id;
+}
+
+// R10: el empuje desde la pared se repite (en una hornacina, alejarse de un lado acerca al otro) y, donde ningún lugar
+// a >= Rd de todas las paredes sirve, el punto queda sin cubrir sin que se agote fill_cap.
+TEST(HeadingLayout, FillPushRepeatsAndLeavesUncoveredWhatNoHoleCanReach) {
+    const std::vector<Point> poly{{-2.5, 0}, {2.5, 0},   {2.5, 1},   {2.8, 1},
+                                  {2.8, 1.4}, {2.5, 1.4}, {2.5, 4}, {-2.5, 4}};
+    const hd::LayoutParams p{0.5, 0.7, 0.7, 1.2, 0.3};
+    const auto lay = hd::layout(poly, p);
+    for (const auto& h : lay.holes)
+        if (h.fill) EXPECT_GE(chain_distance(poly, h.x, h.y), p.stoping_rd_m - 1e-9) << h.id;
+    // En la boca de la hornacina (alto 0,4): a Rd de sus dos esquinas. Un solo empuje no llega a este sitio.
+    const double x = 2.5 - std::sqrt(0.3 * 0.3 - 0.2 * 0.2);
+    EXPECT_TRUE(std::any_of(lay.holes.begin(), lay.holes.end(),
+                            [&](const auto& h) { return h.fill && std::hypot(h.x - x, h.y - 1.2) < 1e-3; }));
+    EXPECT_FALSE(lay.uncovered.empty());
+    EXPECT_LT(lay.coverage, 1.0);
+    EXPECT_FALSE(lay.fill_cap_hit);
+}
+
+// Arranque a 15 cm del piso: el empuje de un hueco del piso caería dentro del último cuadrado; se rechaza.
+TEST(HeadingLayout, FillNeverEntersTheLastSquare) {
+    hd::LayoutParams p{0.4, 0.6, 0.15, 0.3, 0.3};
+    p.cut = hd::Cut{{0.3, 0.65}, 102.0, {1.0}};
+    const auto lay = hd::layout(hd::section(2.0, 4.0, NAN, hd::Shape::Rectangular), p);
+    for (const auto& h : lay.holes)
+        if (h.fill) EXPECT_GT(std::max(std::fabs(h.x - 0.3), std::fabs(h.y - 0.65)), 0.5) << h.id;
+    EXPECT_FALSE(lay.uncovered.empty());
+    EXPECT_FALSE(lay.fill_cap_hit);
 }

@@ -10,7 +10,11 @@
   "source": {
     "citation": "DIN 4150-3:2016-12, Vibrations in buildings. Part 3: Effects on structures (Deutsches Institut fuer Normung). Values read in a secondary source, not in the standard: Miller, Duschlbauer & Spagnol (2024), Fig. 1a, p. 282",
     "edition": "2016-12",
-    "url": ""
+    "url": "",
+    "note": {
+      "en": "The values are for short-term vibration, which does not occur often enough to cause material fatigue nor builds up by resonance (Miller et al. 2024, p. 281); long-term vibration has other criteria.",
+      "es": "Los valores son para vibración de corta duración, que no se repite tanto como para causar fatiga del material ni crece por resonancia (Miller et al. 2024, p. 281); la de larga duración tiene otros criterios."
+    }
   },
   "quantity": "component_max",
   "quantity_basis": "Peak component velocity; at the foundation, in all directions (Miller et al. 2024, p. 280).",

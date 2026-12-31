@@ -79,6 +79,18 @@ TEST(ZeroCrossing, WholeSamplesStaysWithinTheManualErrorTable) {
     }
 }
 
+// Con datos cuantizados hay ceros exactos: el cero es el cruce y vale media muestra por extremo (64 Hz, no 73,14).
+TEST(ZeroCrossing, WholeSamplesCountsAnExactZeroAsHalfASample) {
+    std::vector<double> x(1024);
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        x[i] = 10.0 * std::sin(2.0 * kPi * 64.0 * static_cast<double>(i) / 1024.0);
+        if (i % 8 == 0) x[i] = 0.0;  // 64 Hz a 1024 sps: un cruce cada 8 muestras, exacto
+    }
+    const auto r = zero_crossing_frequency(x, 1024.0, 514, ZcMethod::WholeSamples);  // pico en 514 (8·64 + 2)
+    EXPECT_EQ(r.status, ZcStatus::Ok);
+    EXPECT_NEAR(r.frequency_hz, 64.0, 1e-9);
+}
+
 TEST(ZeroCrossing, WholeSamplesAboveLimitStillReportsFrequencyInterpolatedHasNoLimit) {
     const auto x = sine_with_mid_peak(150.0, 1024.0);
     const auto w = zc_of(x, 1024.0, ZcMethod::WholeSamples);

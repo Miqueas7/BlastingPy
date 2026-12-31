@@ -55,6 +55,7 @@ figure.savefig(out / "holmberg_persson.png", dpi=120, bbox_inches="tight")
 print()
 
 # 2. Heelan around a 6 m column primed at the bottom (element 1 of 41), linear (A = 1) and non-linear (A = 0.7).
+#    With A < 1 the peak depends on the number of elements as M^(A - 1) (the library warns): compare at the same M.
 #    Invented source and rock: von Neumann pressure 5 GPa, n = 6, decay 8000 1/s; Vp 5000, Vs 2900 m/s, 2700 kg/m3.
 source = nf.PressureSource(vn_pressure_pa=5e9, n=6, gamma_per_s=8000.0)
 medium = nf.Medium(p_velocity_m_s=5000.0, s_velocity_m_s=2900.0, density_kg_m3=2700.0)

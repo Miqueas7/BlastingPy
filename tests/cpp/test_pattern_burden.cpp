@@ -90,6 +90,23 @@ TEST(PatternAsh, DelayedUsesDrilledFrame) {
     expect_rel(d.subdrill_m, 0.3 * 15 * m_per_ft, 1e-9);
 }
 
+// IC 8550, Fig. 2 plano A (PDF p. 12) y p. 14: con retardos la primera fila va a B de la cara y las demás a b = 1,4 B.
+TEST(PatternAsh, DelayedFrontRowAtTrueBurden) {
+    const auto d = pt::ash(165, pt::ExplosiveClass::LowDensity, pt::Initiation::Delayed);
+    expect_rel(d.front_burden_m, 25 * (165 / mm_per_in) / 12.0 * m_per_ft, 1e-9);  // 4,125 m
+    expect_rel(d.burden_m, 1.4 * d.front_burden_m, 1e-12);
+    const auto i = pt::ash(165, pt::ExplosiveClass::LowDensity, pt::Initiation::Instantaneous);
+    expect_rel(i.front_burden_m, i.burden_m, 1e-12);
+}
+
+// FHWA tabla 6.2 (p. 113): Kr = 0,9 rige para la tercera fila y siguientes o contra escombro; la nota lo dice.
+TEST(PatternKonya, KrNoteSaysWhichRows) {
+    const auto k = pt::konya(165, 10, 2700, 850, pt::Initiation::Delayed, 1.0, 1.0, 0.9);
+    EXPECT_NE(k.note.find("third and subsequent rows"), std::string::npos) << k.note;
+    expect_rel(k.front_burden_m, k.burden_m, 1e-12);
+    EXPECT_EQ(pt::konya(165, 10, 2700, 850, pt::Initiation::Delayed).note.find("third"), std::string::npos);
+}
+
 TEST(PatternAsh, InfoIsSecondary) {
     const auto d = pt::ash(150, pt::ExplosiveClass::Average, pt::Initiation::Delayed);
     EXPECT_EQ(d.info.verification, Verification::Secondary);

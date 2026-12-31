@@ -7,12 +7,11 @@
  *   D en km/s da MPa.
  * - Presión en la pared Pw (pp. 9-10): volúmenes específicos υe = 1/ρe (g/cm³ → cm³/g) y υh = (dh/de)²·υe (ec. 7).
  *   Ideal (sin covolumen): Pw = Pe·υe/υh (ec. 8). Con covolumen: Pw = Pe·(υe − αe)/(υh − αh) (ec. 10).
- * - Covolumen α = 1,1·e^(−0,473·υ) (ecs. 12-13) [PrimaryLaterAuthors: la relación es de Hustrulid (2007) y HJ la
- *   reproduce]. El exponente MULTIPLICA a υ. El texto de la ec. 11 lo muestra dividiendo: es errata; solo
- *   multiplicando sale αh = 0,17 del ejemplo (ANFO 820 kg/m³, dh 54 mm, de 30 mm).
- * - Rango: α supera a υ cuando υ < ~0,77 cm³/g (ρe > ~1300 kg/m³). Ahí la relación de Hustrulid (2007) está fuera
- *   de su rango (υ <= α) y wall_pressure devuelve pw_mpa = NaN; pw_ideal_mpa, v_*, alpha_* siguen valiendo.
- * - Errata: HJ imprime αe = 0,56 y Pw = 272 MPa (pp. 9-10); no coinciden con sus propias ecuaciones y no se usan.
+ * - Covolumen α = 1,1·e^(−0,473/υ) (ec. 11, p. 9) [Primary: la relación es de Hustrulid (2007), PDF p. 15,
+ *   ecs. 55-57, y sus ejemplos de pp. 17-23 solo salen dividiendo]. Las ecs. 12-13 de HJ y su ejemplo (αh = 0,17,
+ *   αe = 0,56, Pw = 272 MPa, pp. 9-10) multiplican por υ: son errata. Bien calculado, el ejemplo da αh = 0,976,
+ *   αe = 0,746 y Pw = 248 MPa.
+ * - Con densidades de 300 a 2500 kg/m³, υ − α > 0 (mínimo 0,063 cm³/g) y crece con υ: Pw con covolumen siempre existe.
  *
  * Las fórmulas se programan en las unidades de HJ (g/cm³, cm³/g, km/s, MPa); las entradas llegan en SI (kg/m³, mm).
  * Las entradas no admiten NaN ni infinito; los errores son de dominio (ver validation.hpp).
@@ -88,21 +87,17 @@ inline WallPressure wall_pressure(double explosion_pressure_mpa, double explosiv
     const double v_e = 1000.0 / explosive_density_kg_m3;
     const double ratio = hole_diameter_mm / charge_diameter_mm;
     const double v_h = ratio * ratio * v_e;
-    const double alpha_e = 1.1 * std::exp(-0.473 * v_e);
-    const double alpha_h = 1.1 * std::exp(-0.473 * v_h);
-    // Fuera del rango de la relación de covolumen (υ <= α) no hay presión con covolumen: NaN, no un valor negativo.
-    const double pw = (v_e <= alpha_e || v_h <= alpha_h)
-                          ? std::numeric_limits<double>::quiet_NaN()
-                          : explosion_pressure_mpa * (v_e - alpha_e) / (v_h - alpha_h);
-    return {pw,
+    const double alpha_e = 1.1 * std::exp(-0.473 / v_e);
+    const double alpha_h = 1.1 * std::exp(-0.473 / v_h);
+    return {explosion_pressure_mpa * (v_e - alpha_e) / (v_h - alpha_h),
             explosion_pressure_mpa * v_e / v_h,
             v_e,
             v_h,
             alpha_e,
             alpha_h,
-            {"HJ2008-wall-pressure", Verification::PrimaryLaterAuthors,
-             "Hustrulid & Johnson (2008), NIOSH, PDF p. 9-10, eq. 7, 8, 10, 12-13; covolume relation from "
-             "Hustrulid (2007)"}};
+            {"HJ2008-wall-pressure", Verification::Primary,
+             "Hustrulid & Johnson (2008), NIOSH, PDF p. 9-10, eq. 7, 8, 10, 11; covolume relation from "
+             "Hustrulid (2007), PDF p. 15, eq. 55-57 (HJ eq. 12-13 are errata)"}};
 }
 
 struct DamageRadius {
@@ -190,6 +185,9 @@ inline double contour_spacing_max_m(double hole_diameter_mm, double ucs_mpa, dou
  *   taladro, empujado sobre la normal a Rd de la cadena si está más cerca, hasta fill_cap. Un punto que ninguna ayuda
  *   válida cubre (rincón de una hornacina), cuya ayuda caería dentro del último cuadrado del arranque o a menos de
  *   0,5·Rd de otro taladro queda sin cubrir, y la cobertura lo muestra.
+ * - Ayudas en filas (stoping_rows, 0.3.1): en vez de la red, filas sobre la curva del buffer llevada más adentro (la
+ *   primera donde se tocan las cuerdas de los círculos del buffer y de las ayudas, las demás cada 1,5·Rd), con paso
+ *   ≤ √3·Rd y medio paso corrido en las impares; mismos filtros que la red y el mismo relleno después.
  * Todo se calcula relativo a la esquina izquierda del piso para no perder precisión con UTM.
  */
 enum class Shape { Arched, Rectangular, Segmental };
@@ -217,6 +215,7 @@ struct LayoutParams {
     double contour_spacing_m = validation::unset;
     std::optional<Cut> cut;
     int fill_cap = 100;  // tope de ayudas de relleno
+    bool stoping_rows = false;  // ayudas en filas paralelas al buffer (0.3.1) en vez de la red triangular
 };
 struct FaceLayout {
     std::vector<FaceHole> holes;
@@ -581,6 +580,9 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
 
     const auto poly = detail::normalized(outline);
     const std::size_t n = poly.size();
+    // Las esquinas de los cuadrados se comprueban abajo; en una sección no convexa el centro puede caer fuera solo.
+    if (p.cut && !detail::inside(poly, p.cut->center.x, p.cut->center.y))
+        validation::detail::fail("cut", "center is outside the outline (center x in m)", p.cut->center.x);
     double ymin = INFINITY, x0 = INFINITY, x1 = -INFINITY, ymax = -INFINITY;
     for (const auto& q : poly) {
         ymin = std::min(ymin, q.y - poly[0].y), ymax = std::max(ymax, q.y - poly[0].y);
@@ -736,6 +738,26 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
     for (const auto& q : local)
         lx0 = std::min(lx0, q.x), ly0 = std::min(ly0, q.y), lx1 = std::max(lx1, q.x), ly1 = std::max(ly1, q.y);
     std::vector<Local> grid;
+    const auto keep = [&](Point q) { return chain_dist(q) >= rs - tol && !in_other_circle(q) && !in_last_square(q); };
+    if (p.stoping_rows) {
+        // Filas paralelas al buffer (misma curva, más adentro). La primera, donde se tocan las cuerdas de los círculos
+        // del buffer (alto hb sobre su curva) y de las ayudas (rs/2 con paso √3·rs); las demás cada 1,5·rs. En cada
+        // fila, paso ≤ √3·rs repartido por igual: con los dos extremos en las pares, a medio paso en las impares
+        // (tresbolillo aproximado sobre la curva). Lo que no alcanzan las filas lo cierra el relleno.
+        const double hb = std::sqrt(std::max(0.0, p.buffer_rd_m * p.buffer_rd_m -
+                                                      p.buffer_spacing_m * p.buffer_spacing_m / 4));
+        double d = p.buffer_rd_m + hb + rs / 2;
+        for (int k = 0;; ++k, d += row) {
+            const auto c = detail::polyline(detail::buffer_curve(chain, d, p.lifter_rd_m, scale), 1e-12 * scale);
+            if (c.p.size() < 2 || c.s.back() <= tol) break;
+            const double L = c.s.back();
+            const int m = std::max(1, static_cast<int>(std::ceil(L / side - 1e-9)));
+            for (int j = 0; j <= m - k % 2; ++j) {
+                const Point q = detail::at(c, L * (j + 0.5 * (k % 2)) / m);
+                if (detail::inside(local, q.x, q.y) && keep(q)) grid.push_back({Zone::Stoping, q, rs, angle(q), 0});
+            }
+        }
+    } else
     for (auto j = static_cast<long>(std::floor((ly0 - cc.y) / row)); j <= std::ceil((ly1 - cc.y) / row); ++j) {
         const double shift = j % 2 != 0 ? side / 2 : 0.0, y = cc.y + row * double(j);
         for (auto i = static_cast<long>(std::floor((lx0 - cc.x - shift) / side));

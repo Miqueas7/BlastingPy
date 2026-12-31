@@ -1,4 +1,5 @@
 import math
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -197,10 +198,22 @@ def test_heelan_ppv_validity_warnings_carry_their_number():
     w = [m for m in coarse.warnings if "half-length" in m]
     assert len(w) == 1 and "= 10" in w[0] and "at least 25 elements" in w[0]  # 0.5 m / 0.05 m; 5 m / (4 * 0.05 m)
 
-    nonlinear = nfl.heelan_ppv(source(), ROCK, column(charge_exponent=0.7), 50.0, 2.5)
+    with pytest.warns(UserWarning, match="number of elements"):
+        nonlinear = nfl.heelan_ppv(source(), ROCK, column(charge_exponent=0.7), 50.0, 2.5)
     w = [m for m in nonlinear.warnings if "experimental validation" in m]
-    assert len(w) == 1 and "0.7" in w[0]
+    assert len(w) == 1 and "0.7" in w[0] and "M^(A - 1)" in w[0]
     assert all("added linearly" in " ".join(r.warnings) for r in (high, near, coarse, nonlinear))
+
+
+def test_heelan_column_depends_on_elements_only_below_a_1():
+    # Blair (2008, p. 237) weights each standard Heelan element by E_m w_e^-A; an element already scales with its
+    # length, so the column scales as M^(A-1). With A = 1 it converges; with A = 0.7, 4x the elements gives 4^-0.3.
+    def peak(m, a):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return nfl.heelan_ppv(source(), ROCK, column(elements=m, charge_exponent=a), 10.0, 2.5).ppv_mm_s
+    assert peak(161, 1.0) / peak(41, 1.0) == pytest.approx(1.0, abs=0.02)
+    assert peak(161, 0.7) / peak(41, 0.7) == pytest.approx(4 ** -0.3, rel=0.02)
 
 
 def test_heelan_ppv_domain():

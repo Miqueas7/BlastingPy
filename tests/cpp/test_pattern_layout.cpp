@@ -290,3 +290,13 @@ TEST(PatternLayout, RejectsBadInput) {
     EXPECT_THROW(pt::layout({{0, 0}, {40, 0}, {40, std::nan("")}}, crest, 5, 5, Arrangement::Square),
                  std::invalid_argument);
 }
+
+// La primera fila a front_burden_m de la cresta y las demás cada burden_m (Ash con retardos: B y 1,4 B).
+TEST(PatternLayout, FrontRowAtItsOwnBurden) {
+    const auto lay = pt::layout(rect(40, 20), {{0, 0}, {40, 0}}, 5.6, 5.6, Arrangement::Square, 0.20, 4.0);
+    EXPECT_NEAR(row_of(lay, 0).front().y, 4.0, 1e-12);
+    EXPECT_NEAR(row_of(lay, 1).front().y, 9.6, 1e-12);
+    EXPECT_NEAR(row_of(lay, 2).front().y, 15.2, 1e-12);
+    EXPECT_TRUE(lay.front_off_ids.empty());  // la fila 0 está a su burden, 4 m
+    EXPECT_NEAR(lay.crest_distance_m[0], 4.0, 1e-12);
+}

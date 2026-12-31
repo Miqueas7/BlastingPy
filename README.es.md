@@ -13,7 +13,7 @@ magnitud y el método de frecuencia que usó.
 **Documentación: <https://miqueas.dev/blastingpy>** (guía, métodos, casos resueltos y referencia de la API, en español
 e inglés).
 
-**Estado:** versión 0.3.0. Sus siete bloques: tabla de eventos, ley de atenuación, carga máxima y veredicto de
+**Estado:** versión 0.3.1. Sus siete bloques: tabla de eventos, ley de atenuación, carga máxima y veredicto de
 cumplimiento; lectura de registros del sismógrafo (forma de onda, PPV, suma vectorial, frecuencia); sobrepresión de
 aire; proyección de rocas (modelos publicados de alcance, comparación por pozo y distancia de despeje); vibración en
 campo cercano (Holmberg-Persson, Heelan, simulación de la voladura completa y su Monte Carlo); y la malla de banco
@@ -75,8 +75,9 @@ Una versión completa y ejecutable con datos sintéticos está en [el caso resue
 |---|---|---|
 | `read_instantel_ascii`, mínimo (`Tran Vert Long MicL` y filas) | `real-file` | Sin metadatos: pasa `sample_rate_hz` (y `pretrigger_s`). |
 | `read_instantel_ascii`, THOR | `third-party-parser` | **No validado contra un archivo real**: construido desde la descripción de un lector de terceros. |
-| `read_instantel_ascii`, Blastware con encabezado (tabla o bloques) | `manual-only` | **No validado contra un archivo real**: construido desde el manual; el registro lleva un aviso. Solo los separadores por omisión: encabezado entre comillas dobles y valores de los bloques separados por comas. Las unidades del encabezado son una pista: manda `units=`, con un aviso. |
-| `read_instantel_histogram` | `manual-only` | **No validado contra un archivo real**: construido desde el manual; devuelve un DataFrame con un aviso en `attrs`. |
+| `read_instantel_ascii`, CSV de THOR (cada campo entre comillas dobles) | `third-party-parser` | Estructura y claves del encabezado tomadas de exportaciones públicas de THOR; el lector no se ha corrido sobre un archivo real. |
+| `read_instantel_ascii`, Blastware con encabezado (tabla o bloques) | `manual-only` | **No validado contra un archivo real**: construido desde el manual; el registro lleva un aviso. Solo los separadores por omisión: encabezado entre comillas dobles y valores de los bloques separados por comas. Las unidades del encabezado son una pista: manda `units=`, con un aviso; si hay una línea `Units :` (Blastware 10.7) solo cuenta esa línea, y si da el micrófono en dB, una presión en `units=` es un error (las muestras son un nivel sonoro). Contrastado con la estructura de 67 exportaciones públicas de Blastware 10.74: PPV, PVS, tiempos y desplazamiento coinciden con el encabezado. |
+| `read_instantel_histogram` | `manual-only` | **No validado contra un archivo real**: construido desde el manual; devuelve un DataFrame con un aviso en `attrs`; las líneas `"Clave : Valor"` entre comillas antes de las columnas van a `attrs["metadata"]`. |
 | `read_waveform_csv` | `user` | Cualquier marca o canales renombrados (`columns=`, `units=`, `sep="\t"`); acepta notación científica. |
 | `read_obspy` (extra `seismic`) | `user` | miniSEED, SAC y otros formatos que lee ObsPy. |
 
@@ -95,18 +96,24 @@ que muestra el software de tu sismógrafo.
 - **Canales renombrados:** los lectores de Instantel no los reconocen; usa
   `read_waveform_csv(..., columns=..., units=..., sep="\t")` (ahí `units=` es obligatorio).
 - **Frecuencia por cruce por cero.** `analyze(zc_method="interpolated")` (por omisión) interpola los cruces;
-  `"instantel"` cuenta muestras enteras y marca una frecuencia sobre 100 fs / 1024 Hz. La frecuencia es NaN cuando el
+  `"instantel"` cuenta muestras enteras (una muestra en cero exacto es el cruce y cuenta media) y marca una frecuencia
+  sobre 100 fs / 1024 Hz. La frecuencia es NaN cuando el
   borde del registro corta el medio ciclo del pico o, con `"instantel"`, sobre ese tope. El veredicto es entonces
   `not_comparable` contra una curva que depende de la frecuencia, nunca una suposición.
 - **Suma vectorial.** `pvs_mm_s` es la suma vectorial real (máximo de la suma de cuadrados muestra a muestra); la seudo
   suma vectorial es la raíz de la suma de los cuadrados de los tres picos de componente, una cota superior de la real.
-- **FFT.** `fft_frequency` toma la frecuencia dominante de todo el registro y lista los picos a 6 dB del mayor.
+- **FFT.** `fft_frequency` toma la frecuencia dominante de todo el registro, con relleno de ceros de 8 veces para que un
+  tono entre bins no pierda amplitud, y lista los picos a 6 dB del mayor. La tabla de eventos lleva la frecuencia por
+  cruces por cero; si un geófono tiene un pico a 6 dB por debajo de 0,8 veces esa frecuencia, `analyze` avisa: un
+  criterio que depende de la frecuencia puede excederse en esa frecuencia más baja.
   Cuando el pico dominante cae en los dos bins más bajos (f <= 2 / T, T la duración del registro), como con varios
   pozos que interfieren, el espectro lo domina la envolvente del registro o una tendencia, no una oscilación:
   `fft_frequency` avisa (`UserWarning`) y `analyze` lo agrega a sus avisos. Usa entonces la frecuencia por cruces por
   cero.
 - **Aceleración y desplazamiento.** Dependen de la precisión del archivo exportado: con tres cifras significativas o
-  menos el resumen avisa. El desplazamiento integra cada medio ciclo como la suma de V por el paso de tiempo y divide
+  menos el resumen avisa. Desde la 0.3.1 la aceleración usa por omisión diferencias hacia adelante, como el sismógrafo
+  (a menos de 2 % del valor que reportan Blastware y THOR en 86 exportaciones públicas); las centrales, por omisión hasta
+  la 0.3.0, daban hasta 25 % menos a 4096 sps (`analyze(..., acceleration="central")` las conserva). El desplazamiento integra cada medio ciclo como la suma de V por el paso de tiempo y divide
   entre dos el mayor, como describe el manual de Instantel.
 
 ## Airblast
@@ -193,7 +200,7 @@ Una versión completa y ejecutable, con una tabla de pozos sintética, está en 
 - **`k` es obligatorio** (constante del sitio de Richards y Moore): 13,5 para roca competente blanda, 27 para roca competente dura; el rango de los datos publicados es 15 a 37. Un `k` fuera de [13,5, 37] da un aviso (el alcance va con k²).
 - **Tabla de pozos:** columnas obligatorias `diameter_mm`, `burden_m`, `stemming_m`, `linear_charge_kg_m` (o `explosive_density_kg_m3`, 300-2000 kg/m³, para calcularla con el pozo lleno); opcionales `charge_length_m`, `hole_angle_from_vertical_deg`, `powder_factor_kg_m3` (alcance de Lundborg por factor de carga) y `sdob_m_kg13` (McKenzie, en m/kg^(1/3)). Un NaN en una columna opcional quiere decir «no se dio para esa fila».
 - **`max_model_m`** es el mayor alcance entre los modelos propios de cada pozo (`rm_face_burst_m`, `rm_cratering_m`, `rm_stemming_ejection_m`, `lundborg_q_m`, `mckenzie_2018_m`); `compare` avisa de los pozos donde pasa del doble de `rm_max_m`. **`lundborg_max_m`** queda aparte: depende solo del diámetro (el máximo práctico de Lundborg, para el fragmento óptimo), así que es el mismo en todos los pozos de un diámetro y no dice cuál es el peor; es la envolvente superior que da el diámetro, y `compare` avisa de los pozos donde pasa del doble de `max_model_m`. El despeje de la voladura lo manda su peor pozo, y elegir el modelo es decisión del ingeniero: `clearance` recibe un solo alcance y lo dice en sus notas.
-- **Avisos donde el resultado puede salir corto:** el alcance de Lundborg por factor de carga menor que su máximo (en `compare`, menor que la mitad, umbral de diseño; una correlación con factor de carga tiende a subestimar, Roth 1979), un SDoB mayor de 2,4 (¿ft/lb^(1/3) en vez de m/kg^(1/3)?), un taladro vertical, las ecuaciones calibradas de Roth cerca de su c/m mínimo y una carga lineal que implica una densidad menor de 300 kg/m³. Una densidad en g/cc es error.
+- **Avisos donde el resultado puede salir corto:** el alcance de Lundborg por factor de carga menor que su máximo (en `compare`, menor que la mitad, umbral de diseño; una correlación con factor de carga tiende a subestimar, Roth 1979), un SDoB mayor de 2,4 (¿ft/lb^(1/3) en vez de m/kg^(1/3)?; un valor imperial entre 1,0 y 2,4 no se distingue y pasa, así que revisa la unidad), un alcance de Richards y Moore mayor que el máximo de Lundborg (la trayectoria sin arrastre vale hasta ahí, p. 23), un taladro vertical, las ecuaciones calibradas de Roth cerca de su c/m mínimo y una carga lineal que implica una densidad menor de 300 kg/m³. Una densidad en g/cc es error.
 - **Columna de carga menor de 1 m:** `compare` usa la masa real de la carga (kg) en vez de la carga lineal, como prescriben Richards y Moore, y avisa.
 - **El ángulo del taladro** se mide desde la vertical. Un taladro vertical da 0 m de eyección de taco, con un aviso (la fuente dice que los verticales necesitan un ajuste).
 - **Los diámetros van en mm** (la fuente de Lundborg usa pulgadas; la librería convierte y rechaza valores que parecen pulgadas o metros).
@@ -284,8 +291,10 @@ Una versión completa y ejecutable con datos sintéticos está en [el caso resue
 Langefors-Kihlström figura pero no está implementado, porque las dos fuentes secundarias que dan su ecuación no
 coinciden, a la espera del libro de 1978), reparte los taladros dentro del contorno de la voladura, asigna los tiempos
 (secuencia por fila o en V), calcula la carga por taladro y escribe un DXF (contorno, cresta en su propia capa `CRESTA`,
-taladros por fila o por retardo, rótulos y amarre). El DXF necesita el extra opcional `dxf`. Los hechos y las marcas
-están en [el sitio de documentación](https://miqueas.dev/blastingpy/).
+taladros por fila o por retardo, rótulos y amarre). El DXF necesita el extra opcional `dxf`. Con retardos, las filas de Ash se perforan a
+b = 1,4 B, pero la primera queda a B de la cara (IC 8550, Fig. 2): la tabla da los dos (`burden_m`, `front_burden_m`) y
+`layout` recibe los dos. El `konya_kr` = 0,9 de Konya es para la tercera fila y siguientes o contra escombro (FHWA,
+tabla 6.2). Los hechos y las marcas están en [el sitio de documentación](https://miqueas.dev/blastingpy/).
 
 ```python
 import numpy as np
@@ -329,16 +338,29 @@ buffer, contorno, arrastres) verificado con la cobertura de la sección por cír
 el arranque hacia afuera, la carga por zona, un DXF y un gráfico del frente. El DXF necesita el extra `dxf` y el
 gráfico (`plotting.plot_heading`), el extra `viz`. `section` arma bóveda (semicircular por omisión), rectangular y
 bóveda rebajada (`shape="segmental", rise_m=...`: un solo arco por los topes de los hastiales y la clave); cualquier
-otra sección se da como polígono o se lee de un DXF con `io.read_dxf_outline`. El código de ejemplo es el de la
+otra sección se da como polígono o se lee de un DXF con `io.read_dxf_outline`. Las ayudas van en una red triangular
+desde el arranque (por omisión) o, desde la 0.3.1, en filas paralelas al buffer (`stoping="rows"`), que dejan menos
+taladros de relleno. El código de ejemplo es el de la
 [sección en inglés](README.md); un ejemplo completo está en `examples/07-heading-niosh/` de la distribución fuente.
 
 **Verificación.** Las fórmulas de presión y de radio de daño y el espaciamiento del contorno son Primary: siguen a
-Hustrulid y Johnson (2008), con la página y la ecuación en cada resultado. La relación del covolumen viene de autores
-posteriores (Hustrulid 2007) y se marca PrimaryLaterAuthors. La geometría del reparto, los anillos y la carga son reglas
+Hustrulid y Johnson (2008), con la página y la ecuación en cada resultado. El covolumen de la presión en la pared,
+α = 1,1·e^(−0,473/υ), es la ec. 11 de HJ y viene de Hustrulid (2007, ecs. 55-57), cuyos ejemplos publicados reproduce
+(321, 115 y 130 MPa). La geometría del reparto, los anillos y la carga son reglas
 de diseño de la librería, no fórmulas del artículo. La galería de HJ (Fig. 1, p. 2) tiene 4,5 m de ancho, hastiales de
 4,0 m y bóveda rebajada con 0,5 m de flecha, unos 19,5 m2 (`section(4.5, 4.5, shape="segmental", rise_m=0.5)`); HJ
-(p. 6) reportan 40 taladros sin contar el arranque, y esta regla da 56 en esa sección, cubierta por completo (el
-ejemplo imprime la comparación). Los valores impresos αe = 0,56 y Pw = 272 MPa (pp. 9-10) son erratas y no se usan. No está validada contra una voladura real.
+(p. 6) reportan 40 taladros sin contar el arranque, y esta regla da 56 en esa sección con la red y 52 con filas (5 de
+relleno en vez de 14), cubierta por completo en los dos casos (el ejemplo imprime la comparación). Las ecs. 12-13 de HJ y su ejemplo (αh = 0,17, αe = 0,56, Pw = 272 MPa, pp. 9-10) multiplican por υ y son
+erratas; bien calculado, el ejemplo da 0,976, 0,746 y 248 MPa. Hasta la 0.3.0 la librería usaba esa errata y daba poca
+presión en la pared con explosivos densos (NaN por encima de unos 1300 kg/m3). No está validada contra una voladura real.
+
+## Validación
+
+`examples/08-validation/run.py` compara 92 resultados de BlastingPy con números impresos en las fuentes publicadas
+(tablas, ejemplos resueltos y rótulos de figuras) de todos los módulos: ajuste de leyes de sitio, criterios, suma
+vectorial pico, airblast, flyrock, campo cercano, malla de banco y frente subterráneo. Ningún valor de referencia sale
+de BlastingPy. Cada tolerancia es media unidad de la última cifra impresa, salvo donde el README del ejemplo explica
+por qué es mayor. El script termina en `assert` y la suite de pruebas lo corre.
 
 ## Convenciones
 
@@ -348,7 +370,7 @@ ejemplo imprime la comparación). Los valores impresos αe = 0,56 y Pw = 272 MPa
   en la práctica de BIVDEP de OSMRE. Para la cota unilateral del 95 % usa
   `attenuation.fit(events, z=attenuation.normal_quantile(0.95))` (z = 1,645). `max_charge` y `predict_ppv` usan la cota
   superior por omisión; pasa `attenuation.Level.Median` para la mediana.
-- **Avisos.** Un ajuste de vibración con menos de 30 eventos (el de sobrepresión no avisa por eso), con `beta <= 0`, o una predicción fuera del rango de distancia o de
+- **Avisos.** Un ajuste de vibración con menos de 30 eventos (el de sobrepresión no avisa por eso), cualquier ajuste con R² menor de 0,70 (BIVDEP, p. 4), con `beta <= 0`, o una predicción fuera del rango de distancia o de
   carga del ajuste traen avisos (`law.warnings`, `result.warnings`). Una ley con `beta <= 0` no se usa para predecir.
   Una ley con `sigma == 0` o `z == 0` (por ejemplo, `make_site_law` sin `sigma`) tiene la cota superior igual a la
   mediana: sus predicciones con la cota avisan que el resultado no tiene margen de seguridad.
@@ -429,9 +451,9 @@ ser un número finito > 0 (`f_min` puede ser 0); cualquier otra cosa se rechaza 
 
 ## Qué falta todavía
 
-Los cinco bloques previstos para la versión 0.1 ya están; lo que sigue no forma parte de ella. Cada bloque lista lo que
-deja fuera, y por qué, al final de su sección ([Airblast](#airblast), [Flyrock](#flyrock),
-[Campo cercano](#campo-cercano)). En vibración del terreno: las leyes Langefors-Kihlström, Ghosh-Daemen y CMRI, y las
+Cada bloque lista lo que deja fuera, y por qué, en su sección ([Airblast](#airblast), [Flyrock](#flyrock),
+[Campo cercano](#campo-cercano), [Malla de banco](#malla-de-banco), [Frente subterráneo](#frente-subterráneo)); ni la
+malla de banco ni el frente se han comparado con una voladura medida. En vibración del terreno: las leyes Langefors-Kihlström, Ghosh-Daemen y CMRI, y las
 normas UNE 22381, AS 2187.2, BS 6472-2, SS 4604866, SN 640312a y NBR 9653 no entran porque no se leyó ninguna fuente con
 sus fórmulas o valores. Tampoco la línea 1 de DIN 4150-3 ni los criterios del último piso, la curva de la Figura 1 de
 OSMRE ni la línea 1 de BS 7385-2 bajo 4 Hz. Tres formatos de sismógrafo (THOR, Blastware con encabezado e histograma) no
@@ -443,7 +465,7 @@ Si BlastingPy te sirve en tu trabajo, cítala (los metadatos están en `CITATION
 distribución de código fuente):
 
 > Quintanilla Ventura, M. (2026). *BlastingPy: blast vibration, airblast, flyrock and near-field analysis for mining*
-> (versión 0.3.0) [Software]. https://doi.org/10.5281/zenodo.25163543
+> (versión 0.3.1) [Software]. https://doi.org/10.5281/zenodo.25163543
 
 Cada resultado registra además el método y la fuente que sigue (`MethodInfo`); cita también esa fuente original.
 

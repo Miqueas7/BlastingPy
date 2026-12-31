@@ -82,12 +82,13 @@ def test_acceleration_displacement_and_vector_sums_come_from_the_core():
     for name in ("transverse", "vertical", "longitudinal"):
         x = ch[name]
         c = s.channels[name]
-        a = core.peak_acceleration(x, FS, core.DiffMethod.Central).value / core.standard_gravity_mm_s2
+        # forward differences: the default since 0.3.1
+        a = core.peak_acceleration(x, FS, core.DiffMethod.Forward).value / core.standard_gravity_mm_s2
         assert c.peak_acceleration_g == pytest.approx(a, rel=1e-12)
         assert c.peak_displacement_mm == pytest.approx(core.peak_displacement(x, FS).value, rel=1e-12)
-    forward = waveform.analyze(rec, acceleration="forward").channels["vertical"].peak_acceleration_g
-    a_fwd = core.peak_acceleration(ch["vertical"], FS, core.DiffMethod.Forward).value / core.standard_gravity_mm_s2
-    assert forward == pytest.approx(a_fwd, rel=1e-12)
+    central = waveform.analyze(rec, acceleration="central").channels["vertical"].peak_acceleration_g
+    a_c = core.peak_acceleration(ch["vertical"], FS, core.DiffMethod.Central).value / core.standard_gravity_mm_s2
+    assert central == pytest.approx(a_c, rel=1e-12)
     mic = s.channels["mic"]
     assert math.isnan(mic.peak_acceleration_g) and math.isnan(mic.peak_displacement_mm)
     pvs = core.vector_sum_peak(ch["transverse"], ch["vertical"], ch["longitudinal"])
@@ -344,10 +345,40 @@ def test_fft_frequency_keeps_peaks_within_6_db():
     assert waveform.fft_frequency(_two_tones(0.6, 1.0), 1024.0) == (30.0, (30.0, 10.0))
 
 
+def test_fft_frequency_finds_a_tone_between_bins():
+    # 30.5 Hz falls between the 1 Hz bins of a 1 s record: without zero padding it lost 36 % and dropped below 6 dB
+    f, peaks = waveform.fft_frequency(_two_tones(1.0, 0.0) + 0.6 * np.sin(2 * np.pi * 30.5 * np.arange(1024) / 1024.0),
+                                      1024.0)
+    assert f == 10.0 and peaks == (10.0, pytest.approx(30.5, abs=0.125))
+
+
+def test_analyze_warns_a_6_db_peak_below_the_zero_crossing_frequency():
+    # 60 Hz at 25 mm/s plus 10 Hz at 20 mm/s: the zero-crossing frequency at the peak is about 39 Hz, the spectrum has
+    # 10 Hz within 6 dB; frequency-based criteria are stricter at 10 Hz (USBM RI 8507)
+    t = np.arange(2048) / 1024.0
+    x = 25 * np.sin(2 * np.pi * 60 * t) + 20 * np.sin(2 * np.pi * 10 * t)
+    rec = from_arrays({"transverse": x, "vertical": 0.1 * x, "longitudinal": 0.1 * x}, 1024.0,
+                      units={"geophone": "mm/s"}, pretrigger_s=0.0)
+    s = waveform.analyze(rec)
+    low = [w for w in s.warnings if "within 6 dB" in w]
+    assert len(low) == 3 and "'transverse'" in low[0] and "10 Hz" in low[0]
+    assert not any("within 6 dB" in w for w in waveform.analyze(_record()).warnings)
+
+
 def test_fft_frequency_of_a_flat_signal_is_nan():
     for x in (np.zeros(64), np.full(64, 0.1)):
         f, peaks = waveform.fft_frequency(x, 1024.0)
         assert math.isnan(f) and peaks == ()
+
+
+def test_fft_frequency_of_a_single_spike_is_nan():
+    # a spike has a flat spectrum: before, rounding picked a "dominant" 7 Hz and 113 peaks within 6 dB
+    x = np.zeros(1024)
+    x[500] = 1.0
+    f, peaks = waveform.fft_frequency(x, 1024.0)
+    assert math.isnan(f) and peaks == ()
+    f, _ = waveform.fft_frequency(x + 0.5 * np.sin(2 * np.pi * 50 * np.arange(1024) / 1024), 1024.0)
+    assert f == pytest.approx(50, abs=0.2)  # a tone over the spike still dominates
 
 
 @pytest.mark.parametrize("x", [[5.0, 5.0 + 1e-15, 5.0], [1e16, 1e16 + 2, 1e16, 1e16]])
@@ -386,10 +417,10 @@ def test_fft_peak_in_the_lowest_bins_warns_to_use_the_zero_crossing_frequency():
     rec = blastingpy.datasets.synthetic_record(holes=3, delay_ms=17, frequency_hz=25)
     with pytest.warns(UserWarning, match=r"envelope or a trend.*zero-crossing frequency"):
         f, _ = waveform.fft_frequency(rec.channels["transverse"], rec.sample_rate_hz)
-    assert f == 0.5
+    assert f <= 2 / 2.0  # two lowest bins of a 2 s record
     summary = waveform.analyze(rec)
     low = [w for w in summary.warnings if "envelope or a trend" in w]
-    assert len(low) == 1 and "'transverse'" in low[0] and "0.5 Hz" in low[0]
+    assert any("'transverse'" in w for w in low) and all("'mic'" not in w for w in low)
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # una oscilación limpia no avisa
         assert waveform.fft_frequency(_burst(1.0, 20.0), FS)[0] == pytest.approx(20.0, abs=1.0)

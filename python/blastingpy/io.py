@@ -10,6 +10,7 @@ The sample rate is never guessed: it must come from the file or from the caller.
 
 from __future__ import annotations
 
+import csv
 import math
 import re
 import warnings
@@ -29,7 +30,7 @@ __all__ = ["Record", "from_arrays", "infer_units", "read_instantel_ascii", "read
            "read_waveform_csv", "read_obspy", "read_dxf_outline"]
 
 CHANNEL_NAMES = ("transverse", "vertical", "longitudinal", "mic")
-SOURCES = ("arrays", "instantel-thor", "instantel-blastware-table", "instantel-blastware-blocks",
+SOURCES = ("arrays", "instantel-thor", "instantel-thor-csv", "instantel-blastware-table", "instantel-blastware-blocks",
            "instantel-minimal", "csv", "obspy")
 FORMAT_EVIDENCE = ("user", "real-file", "third-party-parser", "manual-only")
 
@@ -387,12 +388,15 @@ _SEC = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*sec\b", re.IGNORECASE)
 _GEO_UNIT = re.compile(r"(?<![a-z/])(mm/s|in/s)(?![a-z/])", re.IGNORECASE)
 _MIC_UNIT = re.compile(r"(?<![a-z/])(pa|psi|db)(?![a-z/])", re.IGNORECASE)
 _NOT_UNIT_LINE = re.compile(r"trigger|level|range", re.IGNORECASE)
+_QUOTED_CSV = re.compile(r'^"[^"]*"(?:,"[^"]*")+$')  # todos los campos entre comillas, dos o más
 _TIME = re.compile(r"^(\d{1,2}):(\d{2}):(\d{2})(?::(\d{1,3}))?(?::(\d{1,3}))?\s*([AP]M)?$", re.IGNORECASE)
 _DEFAULT_BLOCK_ORDER = ("Tran", "Vert", "Long", "MicL")
 _RENAMED_HINT = ("; if the channels were renamed, read the file with "
                  "read_waveform_csv(path, columns=..., units=..., sep=\"\\t\")")
 _THOR_WARNING = "THOR ASCII layout taken from a third-party parser, not validated against a real file"
 _BLASTWARE_WARNING = "Blastware ASCII layout built from the manual only, not validated against a real file"
+_THOR_CSV_WARNING = ("THOR CSV layout taken from public THOR exports (structure and header keys); the reader "
+                     "itself was not run on a real file")
 
 
 @dataclass
@@ -404,6 +408,7 @@ class _Parsed:
     sample_rate_hz: float | None = None
     units: dict[str, str] = field(default_factory=dict)  # declaradas por el archivo (THOR): chocan con units=
     unit_hints: dict[str, str] = field(default_factory=dict)  # sugeridas (Blastware): units= manda, con aviso
+    hints_from_units_line: bool = False  # la pista sale de «Units : ...» (exportación real), no de texto libre
     pretrigger_s: float | None = None
     start: datetime | None = None
     metadata: dict[str, str] = field(default_factory=dict)
@@ -431,6 +436,21 @@ def _has_blocks_body(lines) -> bool:
     """True when the first line after the quoted header is a comma-separated list of numbers (no row of names)."""
     k = _quoted_header_end(lines)
     return k < len(lines) and all(_looks_numeric(f) for f in _split_fields(lines[k][1], ","))
+
+
+def _thor_csv_lines(lines) -> list[tuple[int, str]] | None:
+    """A THOR CSV export (``"Key","Value"`` lines, then ``"Tran","Vert","Long"`` and one quoted row per sample) as
+    THOR text lines (``Key : Value``, comma-separated rows), or None when not every line is a quoted CSV row."""
+    if not all(_QUOTED_CSV.match(s) for _, s in lines):
+        return None
+    out = []
+    for lineno, s in lines:
+        fields = [f.strip() for f in next(csv.reader([s]))]
+        if all(_is_channel_token(f) for f in fields) or all(_looks_numeric(f) for f in fields):
+            out.append((lineno, ",".join(fields)))
+        else:
+            out.append((lineno, f"{fields[0]} : {', '.join(fields[1:])}"))
+    return out
 
 
 def _is_thor(lines) -> bool:
@@ -553,9 +573,11 @@ def _parse_thor(lines, decimal) -> _Parsed:
                    metadata=meta, warnings=warns)
 
 
-def _header_channel_names(texts: list[str]) -> list[str]:
-    """Channel names of the header line that names the most channels (first such line on ties)."""
-    best: list[str] = []
+def _header_channel_names(texts: list[str], n_blocks: int) -> list[str]:
+    """Channel names of the first header line that names exactly one channel per data block, else [].
+
+    A line naming fewer channels ("Mic Trigger 120 dB(L)", "Location: Long Hill") is free text, not the name row.
+    """
     for text in texts:
         found, seen = [], set()
         for token in re.findall(r"[A-Za-z]+\d*", text):
@@ -563,9 +585,9 @@ def _header_channel_names(texts: list[str]) -> list[str]:
             if _is_channel_token(token) and _ALIASES.get(key, key) not in seen:
                 seen.add(_ALIASES.get(key, key))
                 found.append(token)
-        if len(found) > len(best):
-            best = found
-    return best
+        if len(found) == n_blocks:
+            return found
+    return []
 
 
 def _header_unit(regex, kind: str, texts: list[str], warns: list[str]) -> str | None:
@@ -589,7 +611,10 @@ def _parse_blastware(lines, decimal) -> _Parsed:
     if len(rates) > 1:
         warns.append(f"header names two sample rates ({', '.join(f'{r:g}' for r in rates)} sps): ignored")
     # Unidades: solo una pista (R18). Las líneas de disparo y rango nombran unidades de otra cosa («120 dB(L)»).
-    unit_texts = [t for t in texts if not _NOT_UNIT_LINE.search(t)]
+    # Si hay una línea «Units : ...» (Blastware 10.7), solo ella: un «Pa» en un texto libre («Client: Sector Pa
+    # Norte») anulaba la pista de dB y el archivo no se leía (validación 31-12-2026, E3).
+    units_lines = [t for t in texts if (m := _KEY_VALUE.match(t)) and _normalize_key(m[1]) == "units"]
+    unit_texts = units_lines or [t for t in texts if not _NOT_UNIT_LINE.search(t)]
     hints = {}
     for kind, regex in (("geophone", _GEO_UNIT), ("mic", _MIC_UNIT)):
         unit = _header_unit(regex, kind, unit_texts, warns)
@@ -605,7 +630,7 @@ def _parse_blastware(lines, decimal) -> _Parsed:
     else:  # una línea por canal, muestras separadas por coma
         source = "instantel-blastware-blocks"
         dec = _check_decimal(decimal, ",")
-        names = _header_channel_names(texts)
+        names = _header_channel_names(texts, len(body))
         if not names:
             names = list(_DEFAULT_BLOCK_ORDER)
             warns.append("no channel names in the header: blocks read in the default order "
@@ -617,7 +642,8 @@ def _parse_blastware(lines, decimal) -> _Parsed:
                    for lineno, s in body]
 
     return _Parsed(names, columns, source, "manual-only", sample_rate_hz=rates[0] if len(rates) == 1 else None,
-                   unit_hints=hints, metadata={f"header_{j}": t for j, t in enumerate(texts, start=1)},
+                   unit_hints=hints, hints_from_units_line=bool(units_lines),
+                   metadata={f"header_{j}": t for j, t in enumerate(texts, start=1)},
                    warnings=warns)
 
 
@@ -659,7 +685,7 @@ def read_instantel_ascii(path, *, sample_rate_hz: float | None = None, units: Ma
                          pretrigger_s: float | None = None, decimal: str | None = None) -> Record:
     """Read an Instantel waveform exported to ASCII into a :class:`Record`.
 
-    Three layouts are detected, in this order:
+    Four layouts are detected, in this order:
 
     * **THOR** (``"Key : Value"`` header lines, quotes optional, then ``Waveform Data Channels``,
       a row of channel names and one row per sample). Detected by a ``Waveform Data`` line; without
@@ -669,11 +695,16 @@ def read_instantel_ascii(path, *, sample_rate_hz: float | None = None, units: Ma
       time, ``EventDate`` + ``EventTime``) come from the header; the whole header goes to
       ``metadata``. ``format_evidence`` is ``"third-party-parser"``: built from a third-party
       parser's description, not validated against a real file.
+    * **THOR CSV** (every field in double quotes: ``"Key","Value"`` lines, then ``"Tran","Vert",...`` and one
+      quoted row per sample): read as THOR, ``source`` ``"instantel-thor-csv"``. Layout taken from public THOR
+      exports.
     * **Blastware with header** (double-quoted text lines), followed by a row of channel names and
       a table (tab, comma or spaces), or by one comma-separated line per channel (blocks). The
       sample rate is searched in the header; the units found there (not on trigger, level or range
-      lines) are only a hint: an explicit ``units=`` wins, with a warning if they differ. Only the
-      default separators are read: double quotes around the header and commas between block values
+      lines; only the ``Units : ...`` line when there is one) are only a hint: an explicit ``units=``
+      wins, with a warning if they differ, except that a pressure for a mic the ``Units`` line gives
+      in dB is a ``ValueError``. Only the default separators are read: double quotes around the
+      header and commas between block values
       (other String Delimiter or separator settings are not supported). ``start`` is None. Built
       from the manual only, not validated against a real file: ``format_evidence`` is
       ``"manual-only"``.
@@ -692,7 +723,12 @@ def read_instantel_ascii(path, *, sample_rate_hz: float | None = None, units: Ma
     lines = _read_lines(path)
     if not lines:
         raise _param_error("path", "is an empty file")
-    if _is_thor(lines):
+    thor_csv = _thor_csv_lines(lines)
+    if thor_csv is not None:
+        parsed = _parse_thor(thor_csv, decimal)
+        parsed.source = "instantel-thor-csv"
+        parsed.warnings[0] = _THOR_CSV_WARNING
+    elif _is_thor(lines):
         parsed = _parse_thor(lines, decimal)
     elif lines[0][1].startswith('"'):
         parsed = _parse_blastware(lines, decimal)
@@ -708,6 +744,10 @@ def read_instantel_ascii(path, *, sample_rate_hz: float | None = None, units: Ma
     for kind, hint in parsed.unit_hints.items():  # Blastware: el encabezado sugiere, units= manda (R18)
         if kind not in unit_map:
             unit_map[kind] = hint
+        elif kind == "mic" and hint == "db" and parsed.hints_from_units_line:
+            raise _param_error("units", f"gives the mic in '{units[kind]}' but the header says dB: those samples are "
+                               "a sound level, not a pressure; leave 'mic' out of units= (the channel is then "
+                               "dropped with a warning)")
         elif unit_map[kind] != hint:
             parsed.warnings.append(f"the header suggests {kind} unit '{hint}' but units= gives '{units[kind]}': "
                                    "the argument is used")
@@ -849,9 +889,14 @@ def read_instantel_histogram(path) -> pd.DataFrame:
     ``<column>_flag`` (that column exists only for columns with at least one marker; other cells are None).
     Any other non-numeric cell is a ``ValueError``. ``df.attrs["units"]`` maps each numeric column to its unit
     after conversion (``in/s`` -> mm/s, ``psi`` -> Pa, converted once) and ``df.attrs["warnings"]`` carries the
-    "manual-only" warning.
+    "manual-only" warning. Double-quoted lines before the three header lines (the monitor's ``"Key : Value"``
+    header) go to ``df.attrs["metadata"]`` as ``header_1``, ``header_2``...
     """
     lines = _read_lines(path, strip=False)
+    k = 0  # encabezado del equipo («"Clave : Valor"», como en la onda): a metadata, no es la cabecera de columnas
+    while k < len(lines) and re.fullmatch(r'\s*"[^"]*"\s*', lines[k][1]):
+        k += 1
+    header, lines = [s.strip().strip('"').strip() for _, s in lines[:k]], lines[k:]
     if len(lines) < 3:
         raise _param_error("path", "has fewer than the three header lines (channel, quantity, unit)")
     first = lines[0][1]
@@ -932,6 +977,7 @@ def read_instantel_histogram(path) -> pd.DataFrame:
     df = pd.DataFrame(out)
     df.attrs["units"] = dict(zip(names, units))
     df.attrs["warnings"] = [_HIST_WARNING]
+    df.attrs["metadata"] = {f"header_{j}": t for j, t in enumerate(header, start=1)}
     return df
 
 
@@ -956,6 +1002,9 @@ def _csv_column(cells, label: str, name: str, decimal) -> np.ndarray:
                                "decimal mark is not what you expect, pass decimal=',' or '.'")
         out[i] = number
     return out
+
+
+_MIN_PLAUSIBLE_FS = 100.0  # Hz; un sismógrafo de voladura muestrea a cientos o miles (elección de diseño)
 
 
 def _real(value) -> bool:
@@ -986,6 +1035,9 @@ def _time_axis(t: np.ndarray, sample_rate_hz, pretrigger_s) -> tuple[float, floa
     t0 = float(intercept)
     half = step / 2
     warns: list[str] = []
+    if fs < _MIN_PLAUSIBLE_FS:
+        warns.append(f"the time column gives {fs:g} Hz, below any blast seismograph: is it in milliseconds? The time "
+                     "column must be in seconds")
     if t0 < -half:
         pre = -t0
     else:
@@ -1088,7 +1140,7 @@ def _one_polyline(msp, layer: str):
     # make_path pasa del OCS de la entidad al mundo (dibujos espejados) y convierte los arcos en cuerdas
     pts = [(v.x, v.y) for v in path.make_path(e).flattening(_ARC_TOLERANCE_M)]
     pts = np.array(pts, dtype=float)
-    if e.is_closed and len(pts) > 1 and np.allclose(pts[0], pts[-1]):
+    if e.is_closed and len(pts) > 1 and np.allclose(pts[0], pts[-1], rtol=0, atol=1e-6):
         pts = pts[:-1]  # make_path repite el primer punto al cerrar
     return pts, bool(e.is_closed)
 
@@ -1112,7 +1164,7 @@ def read_dxf_outline(path, *, outline_layer: str, crest_layer: str | None = None
                       "coordinates are read as metres; check units (mm vs m?)", UserWarning, stacklevel=2)
     msp = doc.modelspace()
     outline, closed = _one_polyline(msp, outline_layer)
-    if len(outline) > 1 and np.allclose(outline[0], outline[-1]):
+    if len(outline) > 1 and np.allclose(outline[0], outline[-1], rtol=0, atol=1e-6):
         outline, closed = outline[:-1], True
     if not closed:
         raise ValueError(f"layer '{outline_layer}': the outline polyline is not closed (set the closed flag or "

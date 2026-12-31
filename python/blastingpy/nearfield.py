@@ -23,6 +23,9 @@ Models (the core functions are re-exported with their names) and how far each on
 * Heelan. :func:`heelan_element` is the radiation of a short cylindrical charge (Heelan 1953, eqs. 12-13) with the
   explicit pressure function of Blair (2007, eqs. 8 and 13-16) [V1]. :func:`heelan_column` adds the elements of a
   column initiated at the detonation velocity, each with its non-linear weight (Blair 2008, eqs. 1-3 and 22) [V1].
+  With A < 1 the result depends on the number of elements as M^(A - 1): Blair prescribes E_m w_e^(-A) for the
+  standard Heelan element (p. 237), which already scales with its length, and his independence of M holds only for
+  the scaled Heelan; :func:`heelan_ppv` warns.
   Inferred, not read in the source: the initiation time of each element (the paper describes it without a formula)
   and mirroring the weights when the primer is above mid-column (the paper only treats a primer nearer the bottom).
   :func:`heelan_ppv` returns the peak of that waveform with the validity limits of Blair (2007) as warnings. It is
@@ -260,7 +263,8 @@ def heelan_ppv(source, medium, column, r: float, z: float, *, sample_rate_hz: fl
     ``warnings`` always says that the P and SV pulses are added linearly where they overlap, and adds, with the
     computed number, each limit of Blair (2007, pp. E37-E40) that is not met: ``Omega_A > 0.1`` (Heelan overestimates
     the exact solution), ``Omega_A r / a < pi`` (near field) and element half-length / radius > 2; that the non-linear
-    column weights have no experimental validation when ``column.charge_exponent < 1``; that the peak may be
+    column weights have no experimental validation when ``column.charge_exponent < 1`` and that the peak then
+    depends on ``column.elements`` as ``M**(A - 1)`` (emitted as a UserWarning); that the peak may be
     truncated when ``duration_s`` ends before the last arrival plus ``(n + 4 sqrt(n) + 2) / gamma`` (with n = 14
     and 11 / gamma after the last arrival the peak can fall to about 0.73 of the true one); and that it may be
     under-resolved when the time step is longer than ``1 / (10 gamma)``. Nothing is refused on those grounds: the
@@ -299,9 +303,12 @@ def heelan_ppv(source, medium, column, r: float, z: float, *, sample_rate_hz: fl
                      f"{needed} elements")
     notes.append(_LINEAR_SUM)
     if column.charge_exponent < 1.0:
-        notes.append(f"charge_exponent = {column.charge_exponent:g} is below 1: the non-linear weights of the column "
-                     "(Blair 2008, eqs. 1-3 and 22) have no experimental validation, as their author says "
-                     "(pp. 237, 246-247)")
+        notes.append(_Loud(
+            f"charge_exponent = {column.charge_exponent:g} is below 1: the non-linear weights of the column (Blair "
+            "2008, eqs. 1-3 and 22) have no experimental validation, as their author says (pp. 237, 246-247); and "
+            "with the standard Heelan element, which already scales with its length, the peak scales as M^(A - 1) "
+            f"with the number of elements M ({column.elements} here): it depends on 'elements'. Blair's independence "
+            "of M (p. 237) holds for the scaled Heelan (eq. 3), not here; compare values only at the same M"))
     if duration_s is not None and duration < last + pulse / gamma:
         notes.append(f"duration_s = {duration:g} s ends before the last arrival plus (n + 4 sqrt(n) + 2) / gamma "
                      f"({last + pulse / gamma:.4g} s), the length of the pulse: the peak may be truncated")
@@ -310,7 +317,7 @@ def heelan_ppv(source, medium, column, r: float, z: float, *, sample_rate_hz: fl
                      "pulse is under-resolved and the peak may be cut short; leave sample_rate_hz out for the "
                      "automatic step, 1 / (40 gamma)")
     return HeelanResult(_nf.vector_peak(wave), time, np.asarray(wave.radial_mm_s), np.asarray(wave.axial_mm_s),
-                        omega, tuple(notes))
+                        omega, _emitted(notes))
 
 
 # --- Whole blast: seed superposition from the hole table --------------------------------------------------------------

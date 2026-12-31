@@ -120,20 +120,41 @@ def _airblast_law(law: SiteLaw) -> SiteLaw:
     return law
 
 
+def _with_catalog_notes(law: SiteLaw, p: Prediction, distance_m: float, charge_kg: float) -> Prediction:
+    """A catalog law (``published(id).law``) keeps the equation's own warnings: C-slow, range and notes."""
+    eq = _catalog().get(law.info.method_id)
+    if eq is None:
+        return p
+    return Prediction(p.value, list(p.warnings) + _equation_notes(eq, distance_m, charge_kg))
+
+
 def predict(law: SiteLaw, distance_m: float, charge_kg: float, level: Level = Level.Upper) -> Prediction:
-    """Peak overpressure (Pa) at ``distance_m`` (m) with ``charge_kg`` (kg per delay)."""
-    return _core.predict_ppv(_airblast_law(law), distance_m, charge_kg, level)
+    """Peak overpressure (Pa) at ``distance_m`` (m) with ``charge_kg`` (kg per delay).
+
+    A law of the catalog (``published(id).law``) also carries the equation's warnings, as in
+    :func:`predict_published`: a C-slow level, the scaled-distance range and the equation's notes.
+    """
+    p = _core.predict_ppv(_airblast_law(law), distance_m, charge_kg, level)
+    return _with_catalog_notes(law, p, distance_m, charge_kg)
 
 
 def max_charge(law: SiteLaw, distance_m: float, limit_pa: float, level: Level = Level.Upper) -> Prediction:
-    """Maximum charge per delay (kg) at ``distance_m`` (m) that keeps the overpressure at or below ``limit_pa``."""
-    return _core_call(_core.max_charge, _airblast_law(law), distance_m, limit_pa, level, ppv_limit_mm_s="limit_pa")
+    """Maximum charge per delay (kg) at ``distance_m`` (m) that keeps the overpressure at or below ``limit_pa``.
+
+    A catalog law carries the equation's warnings (see :func:`predict`), checked at the resulting charge.
+    """
+    p = _core_call(_core.max_charge, _airblast_law(law), distance_m, limit_pa, level, ppv_limit_mm_s="limit_pa")
+    return _with_catalog_notes(law, p, distance_m, p.value)
 
 
 def distance_for(law: SiteLaw, charge_kg: float, limit_pa: float, level: Level = Level.Upper) -> Prediction:
-    """Minimum distance (m) at which ``charge_kg`` per delay keeps the overpressure at or below ``limit_pa``."""
-    return _core_call(_core.distance_for_ppv, _airblast_law(law), charge_kg, limit_pa, level,
-                      ppv_limit_mm_s="limit_pa")
+    """Minimum distance (m) at which ``charge_kg`` per delay keeps the overpressure at or below ``limit_pa``.
+
+    A catalog law carries the equation's warnings (see :func:`predict`), checked at the resulting distance.
+    """
+    p = _core_call(_core.distance_for_ppv, _airblast_law(law), charge_kg, limit_pa, level,
+                   ppv_limit_mm_s="limit_pa")
+    return _with_catalog_notes(law, p, p.value, charge_kg)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -205,20 +226,26 @@ def predict_published(equation_id: str, distance_m: float, charge_kg: float) -> 
     """
     eq = published(equation_id)
     p = _core.predict_ppv(eq.law, distance_m, charge_kg, Level.Median)
-    sd = distance_m / charge_kg ** (1 / 3)
     out = list(p.warnings)
     se = f" (published standard error: {eq.se_db:g} dB)" if eq.se_db is not None else ""
     out.append(f"median of the published equation: about half of the blasts exceed it; no safety margin{se}")
+    return Prediction(p.value, out + _equation_notes(eq, distance_m, charge_kg))
+
+
+def _equation_notes(eq: PublishedEquation, distance_m: float, charge_kg: float) -> list[str]:
+    """C-slow, scaled-distance range and the equation's notes (the range is checked only for finite positive values)."""
+    out = []
     if eq.system == _SLOW:
         out.append("this equation predicts a C-weighted slow level, expressed as a pressure; it is not a linear peak")
     if eq.scaled_distance_range_si is None:
         out.append("scaled-distance range not published for this equation: extrapolation cannot be checked")
-    else:
+    elif math.isfinite(distance_m) and math.isfinite(charge_kg) and distance_m > 0 and charge_kg > 0:
+        sd = distance_m / charge_kg ** (1 / 3)
         lo, hi = eq.scaled_distance_range_si
         if not lo <= sd <= hi:
             out.append(f"scaled distance {sd:.4g} m/kg^(1/3) is outside the equation's range [{lo:.4g}, {hi:.4g}] "
                        f"m/kg^(1/3) (approximate, read from a figure): extrapolation")
-    return Prediction(p.value, out + list(eq.notes))
+    return out + list(eq.notes)
 
 
 # --- Limits and verdict -------------------------------------------------------------------------------------------

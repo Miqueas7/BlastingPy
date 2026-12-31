@@ -81,9 +81,8 @@ def wall_pressure(*, hole_diameter_mm: float, charge_diameter_mm: float, density
     """Pressure on the borehole wall of a charge of ``charge_diameter_mm`` in a hole of ``hole_diameter_mm``.
 
     Give exactly one of ``explosion_pressure_mpa`` or ``vod_km_s`` (then Pe comes from eq. 3). ``wall_pressure_mpa`` is
-    the co-volume value (HJ eq. 10) when ``co_volume`` is True, else the ideal-gas value (eq. 8). The co-volume relation
-    (Hustrulid 2007) is out of range for dense explosives (above about 1300 kg/m3): the co-volume value is then NaN and
-    a ``UserWarning`` says so. Returns ``wall_pressure_mpa``, ``ideal_wall_pressure_mpa``, the specific volumes
+    the co-volume value (HJ eq. 10) when ``co_volume`` is True, else the ideal-gas value (eq. 8). The co-volume is
+    alpha = 1.1*exp(-0.473/v) (HJ eq. 11; Hustrulid 2007, eq. 55-57); HJ eq. 12-13 and their example are errata. Returns ``wall_pressure_mpa``, ``ideal_wall_pressure_mpa``, the specific volumes
     ``v_e``, ``v_h`` and co-volumes ``alpha_e``, ``alpha_h`` (cm3/g), ``method_id``, ``verification`` and ``source``.
     """
     if (explosion_pressure_mpa is None) == (vod_km_s is None):
@@ -92,12 +91,7 @@ def wall_pressure(*, hole_diameter_mm: float, charge_diameter_mm: float, density
     _need_numbers(optional=True, explosion_pressure_mpa=explosion_pressure_mpa, vod_km_s=vod_km_s)
     pe = explosion_pressure_mpa if vod_km_s is None else _hd.explosion_pressure_mpa(density_kg_m3, vod_km_s)
     w = _hd.wall_pressure(pe, density_kg_m3, hole_diameter_mm, charge_diameter_mm)
-    pw = w.pw_mpa if co_volume else w.pw_ideal_mpa
-    if co_volume and math.isnan(pw):
-        warnings.warn("the co-volume relation (Hustrulid 2007) is outside its range for this density "
-                      f"({density_kg_m3:g} kg/m3); wall_pressure_mpa is NaN. co_volume=False gives the ideal-gas value "
-                      f"({w.pw_ideal_mpa:.0f} MPa)", UserWarning, stacklevel=2)
-    return _with_info({"wall_pressure_mpa": pw, "ideal_wall_pressure_mpa": w.pw_ideal_mpa, "v_e": w.v_e, "v_h": w.v_h,
+    return _with_info({"wall_pressure_mpa": w.pw_mpa if co_volume else w.pw_ideal_mpa, "ideal_wall_pressure_mpa": w.pw_ideal_mpa, "v_e": w.v_e, "v_h": w.v_h,
                        "alpha_e": w.alpha_e, "alpha_h": w.alpha_h}, w.info)
 
 
@@ -213,7 +207,7 @@ _CUT_KEYS = ("center", "relief_diameter_mm", "squares_m")
 
 def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spacing_m: float, lifter_rd_m: float,
            lifter_spacing_m: float, stoping_rd_m: float, contour_spacing_m: float | None = None,
-           cut: dict | None = None, fill_cap: int = 100) -> pd.DataFrame:
+           cut: dict | None = None, fill_cap: int = 100, stoping: str = "grid") -> pd.DataFrame:
     """Face layout inside ``outline`` (an (n, 2) polygon in m, any orientation, open or closed; its lowest side must
     be horizontal: the floor), one row per hole.
 
@@ -224,8 +218,11 @@ def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spaci
     hole, else ``hole_diameter_mm``), ``charged`` and ``fill`` (a stoping hole added to close a gap). ``attrs``:
     ``area_m2``, ``coverage``, ``uncovered_m2``, ``outline``, ``cut_center`` (the section centroid without a cut),
     ``cut_square`` (corners of the last cut square, only with a cut) and ``warnings`` (a tuple; each is also a
-    ``UserWarning``). Warns when the coverage is below 1, with the uncovered area in m2, and when the two closest
-    holes (relief included) are nearer than 2 ``hole_diameter_mm``, naming them; nothing is moved or deleted.
+    ``UserWarning``). ``stoping`` places the stoping holes on a triangular ``"grid"`` from the cut centre (default)
+    or in ``"rows"`` parallel to the buffer curve, each about sqrt(3) * ``stoping_rd_m`` along the row and
+    1.5 * ``stoping_rd_m`` apart; fill holes close what either leaves uncovered. Warns when the coverage is below 1,
+    with the uncovered area in m2, and when the two closest holes (relief included) are nearer than 2
+    ``hole_diameter_mm``, naming them; nothing is moved or deleted.
     """
     pts = _xy("outline", outline)
     _need_numbers(hole_diameter_mm=hole_diameter_mm, buffer_rd_m=buffer_rd_m, buffer_spacing_m=buffer_spacing_m,
@@ -234,6 +231,8 @@ def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spaci
         _need_numbers(contour_spacing_m=contour_spacing_m)
     if not isinstance(fill_cap, (int, np.integer)) or isinstance(fill_cap, (bool, np.bool_)):
         raise _error("fill_cap", f"must be an integer. Received: {fill_cap!r}")
+    if stoping not in ("grid", "rows"):
+        raise _error("stoping", f"must be 'grid' or 'rows'. Received: {stoping!r}")
     _hd._require_hole_diameter(hole_diameter_mm)
     center, relief_d, squares = None, 0.0, []
     if cut is not None:
@@ -255,7 +254,7 @@ def layout(outline, *, hole_diameter_mm: float, buffer_rd_m: float, buffer_spaci
         if not all(map(math.isfinite, (*center, relief_d, *squares))):
             raise _error("cut", "values must be finite numbers")
     lay = _hd.layout(pts, buffer_rd_m, buffer_spacing_m, lifter_rd_m, lifter_spacing_m, stoping_rd_m,
-                     contour_spacing_m, center, relief_d, squares, fill_cap)
+                     contour_spacing_m, center, relief_d, squares, fill_cap, stoping == "rows")
     names = {h: z for z, h in zip(ZONES, ("Relief", "Cut", "Stoping", "Buffer", "Contour", "Lifter"))}
     rows = [{"hole_id": h.id, "zone": names[h.zone.name], "square": h.square, "x_m": h.x, "y_m": h.y, "rd_m": h.rd_m,
              "diameter_mm": relief_d if h.zone.name == "Relief" else hole_diameter_mm, "charged": h.charged,
@@ -347,7 +346,7 @@ def _need_frame(holes: pd.DataFrame, *cols: str) -> None:
 
 
 def _times(zone: str, raw) -> list:
-    vals = [raw] if np.isscalar(raw) else list(raw)
+    vals = [raw.item() if isinstance(raw, np.ndarray) else raw] if np.ndim(raw) == 0 else list(raw)  # 0-d array: one time
     if not vals or not all(_number(v) and v >= 0 for v in vals):
         raise _error("delays_s", f"['{zone}'] must be a time or a non-empty list of times, finite and >= 0 s. "
                                  f"Received: {raw!r}")
@@ -362,7 +361,8 @@ def sequence(holes: pd.DataFrame, *, delays_s: dict) -> pd.DataFrame:
     must be there. Cut: one time per square (``ring`` = ``square``). Other zones: with k times, the holes sorted by
     distance to ``attrs["cut_center"]`` (ties by ``hole_id``) are split into k rings of near-equal size, the nearest
     first. Relief holes get ``ring`` = -1 and NaN times. A ``UserWarning`` (also in ``attrs["warnings"]``) names a pair
-    of zones whose first times do not follow cut, stoping, buffer, contour, lifter.
+    of zones whose first times do not follow cut, stoping, buffer, contour, lifter. On a frame that already went
+    through :func:`charge`, ``attrs["max_charge_per_delay_kg"]`` is recomputed for the new times.
     """
     _need_frame(holes, "hole_id", "zone", "square", "x_m", "y_m", "charged")
     if not isinstance(delays_s, dict):
@@ -384,21 +384,20 @@ def sequence(holes: pd.DataFrame, *, delays_s: dict) -> pd.DataFrame:
         if zone not in delays_s:
             raise _error("delays_s", f"must have the zone '{zone}' (it has charged holes)")
         times = _times(zone, delays_s[zone])
-        idx = out.index[sel]
         if zone == "cut":
-            squares = int(out.loc[idx, "square"].max()) + 1
+            squares = int(out.loc[sel, "square"].max()) + 1
             if len(times) != squares:
                 raise _error("delays_s", f"['cut'] must have one time per cut square ({squares}). Received: {len(times)}")
-            rings = out.loc[idx, "square"].to_numpy()
+            rings = out.loc[sel, "square"].to_numpy()
         else:
-            z = out.loc[idx]
+            z = out.loc[sel]
             # rounded so mirror-symmetric holes tie exactly and the tie falls to hole_id
             dist = np.round(np.hypot(z["x_m"].to_numpy() - center[0], z["y_m"].to_numpy() - center[1]), 9)
             rank = np.empty(len(z), dtype=int)
             rank[np.lexsort((z["hole_id"].to_numpy(), dist))] = np.arange(len(z))
             rings = rank * len(times) // len(z)
-        out.loc[idx, "ring"] = rings
-        out.loc[idx, "delay_s"] = np.asarray(times)[rings]
+        out.loc[sel, "ring"] = rings  # máscara, no etiquetas: un índice repetido no cruza filas
+        out.loc[sel, "delay_s"] = np.asarray(times)[rings]
         first[zone] = min(times)
     out["firing_time_s"] = out["delay_s"]
     present = [z for z in _ORDER if z in first]
@@ -407,6 +406,8 @@ def sequence(holes: pd.DataFrame, *, delays_s: dict) -> pd.DataFrame:
     for n in notes:
         warnings.warn(n, UserWarning, stacklevel=2)
     out.attrs["warnings"] = tuple(holes.attrs.get("warnings", ())) + tuple(notes)
+    if "charge_kg" in out:  # resecuenciar después de charge(): el máximo por retardo cambia con los tiempos
+        out.attrs["max_charge_per_delay_kg"] = float(out.groupby("delay_s")["charge_kg"].sum().max())
     return out
 
 
@@ -475,17 +476,12 @@ def charge(holes: pd.DataFrame, *, hole_length_m: float, advance_m: float, charg
             c["charge_length_m"], c["charge_diameter_mm"], lin]
         out.loc[sel, "charge_kg"] = lin * c["charge_length_m"]
         if "explosion_pressure_mpa" in c or "vod_km_s" in c:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")  # one warning per zone below, not one per hole diameter
-                for d in diam.unique():  # one value per hole diameter in the zone
-                    pw = wall_pressure(hole_diameter_mm=d, charge_diameter_mm=c["charge_diameter_mm"],
-                                       density_kg_m3=c["explosive_density_kg_m3"],
-                                       explosion_pressure_mpa=c.get("explosion_pressure_mpa"),
-                                       vod_km_s=c.get("vod_km_s"))["wall_pressure_mpa"]
-                    out.loc[sel & (out["diameter_mm"] == d), "wall_pressure_mpa"] = pw
-            if out.loc[sel, "wall_pressure_mpa"].isna().any():
-                notes.append(f"zone '{zone}': the co-volume relation (Hustrulid 2007) is outside its range for "
-                             f"{c['explosive_density_kg_m3']:g} kg/m3; wall_pressure_mpa is NaN")
+            for d in diam.unique():  # one value per hole diameter in the zone
+                pw = wall_pressure(hole_diameter_mm=d, charge_diameter_mm=c["charge_diameter_mm"],
+                                   density_kg_m3=c["explosive_density_kg_m3"],
+                                   explosion_pressure_mpa=c.get("explosion_pressure_mpa"),
+                                   vod_km_s=c.get("vod_km_s"))["wall_pressure_mpa"]
+                out.loc[sel & (out["diameter_mm"] == d), "wall_pressure_mpa"] = pw
     if rock_ucs_mpa is not None:
         contour = out[(out["zone"] == "contour") & out["charged"]]
         over = contour[contour["wall_pressure_mpa"] > rock_ucs_mpa]
@@ -495,7 +491,7 @@ def charge(holes: pd.DataFrame, *, hole_length_m: float, advance_m: float, charg
         unchecked = sorted(set(contour.loc[contour["wall_pressure_mpa"].isna(), "zone"]))
         if unchecked:
             notes.append(f"crushing not checked in zones {unchecked}: their wall_pressure_mpa is NaN (no "
-                         "explosion_pressure_mpa or vod_km_s, or the co-volume relation out of range)")
+                         "explosion_pressure_mpa or vod_km_s)")
     for n in notes:
         warnings.warn(n, UserWarning, stacklevel=2)
     by_zone = {z: float(v) for z, v in out.groupby("zone")["charge_kg"].sum().items()}
@@ -542,9 +538,8 @@ def to_dxf(holes: pd.DataFrame, path, *, outline=None, text_height_m: float = 0.
     seq = "delay_s" in holes.columns
     if seq and "cut_center" not in holes.attrs:
         raise _error("holes", "must be the DataFrame returned by layout(): attrs['cut_center'] is missing")
-    diam = pd.to_numeric(holes["diameter_mm"], errors="coerce")
-    if not (np.isfinite(diam) & (diam > 0)).all():
-        raise _error("diameter_mm", "must be finite and > 0 in every hole of the DataFrame")
+    _dxf.diameters(holes, None)  # la columna es obligatoria aquí: sin ella, Domain error (no KeyError)
+    _dxf.require_finite_xy(holes)
     doc = ezdxf.new("R2010")
     msp = doc.modelspace()
     msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": names["section"]})

@@ -12,7 +12,7 @@ checks the result against a regulatory criterion, stating the edition, table, ma
 **Documentation: <https://miqueas.dev/blastingpy>** (guide, methods, worked examples and API reference, in English
 and Spanish).
 
-**Status:** version 0.3.0. Its seven blocks: events table, attenuation law, maximum charge and compliance verdict;
+**Status:** version 0.3.1. Its seven blocks: events table, attenuation law, maximum charge and compliance verdict;
 reading seismograph records (waveform, PPV, vector sum, frequency); airblast; flyrock (published range models, per-hole
 comparison and clearance distance); near-field vibration (Holmberg-Persson, Heelan, whole-blast simulation and its
 Monte Carlo); and the bench pattern (burden by several methods, hole layout, firing sequence, charge per hole and DXF); and the underground drift face by gas pressure (damage radius, contour
@@ -73,8 +73,9 @@ A complete, runnable version with synthetic data is in [the worked case 02](http
 |---|---|---|
 | `read_instantel_ascii`, minimal (`Tran Vert Long MicL` and rows) | `real-file` | No metadata: pass `sample_rate_hz` (and `pretrigger_s`). |
 | `read_instantel_ascii`, THOR | `third-party-parser` | **Not validated against a real file**: built from a third-party parser's description. |
-| `read_instantel_ascii`, Blastware with header (table or blocks) | `manual-only` | **Not validated against a real file**: built from the manual; the record carries a warning. Only the default separators: header in double quotes, block values separated by commas. Header units are a hint: `units=` wins, with a warning. |
-| `read_instantel_histogram` | `manual-only` | **Not validated against a real file**: built from the manual; returns a DataFrame with a warning in `attrs`. |
+| `read_instantel_ascii`, THOR CSV (every field in double quotes) | `third-party-parser` | Layout and header keys taken from public THOR exports; the reader itself has not been run on a real file. |
+| `read_instantel_ascii`, Blastware with header (table or blocks) | `manual-only` | **Not validated against a real file**: built from the manual; the record carries a warning. Only the default separators: header in double quotes, block values separated by commas. Header units are a hint: `units=` wins, with a warning; when a `Units :` line exists (Blastware 10.7) only that line counts, and if it gives the mic in dB a pressure in `units=` is an error (the samples are a sound level). Checked against the structure of 67 public Blastware 10.74 exports: PPV, PVS, times and displacement match the header. |
+| `read_instantel_histogram` | `manual-only` | **Not validated against a real file**: built from the manual; returns a DataFrame with a warning in `attrs`; quoted `"Key : Value"` lines before the columns go to `attrs["metadata"]`. |
 | `read_waveform_csv` | `user` | Any mark or renamed channels (`columns=`, `units=`, `sep="\t"`); scientific notation accepted. |
 | `read_obspy` (extra `seismic`) | `user` | miniSEED, SAC and other formats ObsPy reads. |
 
@@ -92,17 +93,23 @@ seismograph's own software shows.
 - **Renamed channels** are not recognized by the Instantel readers: use
   `read_waveform_csv(..., columns=..., units=..., sep="\t")` (`units=` is required there).
 - **Zero-crossing frequency.** `analyze(zc_method="interpolated")` (default) interpolates the crossings; `"instantel"`
-  counts whole samples and flags a frequency above 100 fs / 1024 Hz. The frequency is NaN when the record edge cuts the
+  counts whole samples (a sample exactly at zero is the crossing and counts half) and flags a frequency above
+  100 fs / 1024 Hz. The frequency is NaN when the record edge cuts the
   half cycle of the peak or, with `"instantel"`, above that limit. The verdict is then `not_comparable` against a
   frequency-dependent curve, never a guess.
 - **Vector sum.** `pvs_mm_s` is the real vector sum (maximum of the sum of squares sample by sample); the pseudo vector
   sum is the square root of the sum of the squares of the three component peaks, an upper bound of the real one.
-- **FFT.** `fft_frequency` takes the dominant frequency of the whole record and lists the peaks within 6 dB of the largest.
+- **FFT.** `fft_frequency` takes the dominant frequency of the whole record, zero-padded 8 times so that a tone between
+  bins keeps its amplitude, and lists the peaks within 6 dB of the largest. The events table carries the zero-crossing
+  frequency; when a geophone has a peak within 6 dB below 0.8 times it, `analyze` warns: a frequency-based criterion
+  can be exceeded at that lower frequency.
   When the dominant peak is in the two lowest bins (f <= 2 / T, T the record length), as with several holes that
   interfere, the spectrum is dominated by the record's envelope or a trend, not by an oscillation: `fft_frequency`
   warns (`UserWarning`) and `analyze` adds it to its warnings. Use the zero-crossing frequency then.
 - **Acceleration and displacement.** They depend on the precision of the exported file: with three significant figures or
-  fewer the summary warns. Displacement integrates each half cycle as the sum of V times the time step and halves the
+  fewer the summary warns. The acceleration uses forward differences by default since 0.3.1, as the seismograph does
+  (within 2 % of the value Blastware and THOR report on 86 public exports); central differences, the default until
+  0.3.0, gave up to 25 % less at 4096 sps (`analyze(..., acceleration="central")` keeps them). Displacement integrates each half cycle as the sum of V times the time step and halves the
   largest, as the Instantel manual describes.
 
 ## Airblast
@@ -188,7 +195,7 @@ A complete, runnable version with a synthetic hole table is in [the worked case 
 - **`k` is required** (Richards & Moore site constant): 13.5 for soft competent rock, 27 for hard competent rock; the published data range is 15 to 37. A `k` outside [13.5, 37] gives a warning (the range goes with k²).
 - **Hole table:** required columns `diameter_mm`, `burden_m`, `stemming_m`, `linear_charge_kg_m` (or `explosive_density_kg_m3`, 300-2000 kg/m3, to compute it for a full hole); optional `charge_length_m`, `hole_angle_from_vertical_deg`, `powder_factor_kg_m3` (Lundborg's range by powder factor) and `sdob_m_kg13` (McKenzie, in m/kg^(1/3)). A NaN in an optional column means "not given for that row".
 - **`max_model_m`** is the largest range across the hole-specific models of each hole (`rm_face_burst_m`, `rm_cratering_m`, `rm_stemming_ejection_m`, `lundborg_q_m`, `mckenzie_2018_m`); `compare` warns about the holes where it is more than twice `rm_max_m`. **`lundborg_max_m`** stays apart: it depends only on the diameter (Lundborg's practical maximum, for the optimal fragment), so it is the same for every hole of one diameter and does not tell which hole is the worst; it is the diameter-only upper envelope, and `compare` warns about the holes where it is more than twice `max_model_m`. The blast's clearance is governed by its worst hole, and choosing the model is the engineer's decision: `clearance` takes one range and says so in its notes.
-- **Warnings where the result can come out too short:** Lundborg's powder-factor range below its maximum (in `compare`, below half of it, a design threshold; a powder-factor correlation tends to underestimate, Roth 1979), an SDoB above 2.4 (ft/lb^(1/3) instead of m/kg^(1/3)?), a vertical hole, Roth's calibrated equations near their minimum c/m, and a linear charge implying a density below 300 kg/m3. A density in g/cc is an error.
+- **Warnings where the result can come out too short:** Lundborg's powder-factor range below its maximum (in `compare`, below half of it, a design threshold; a powder-factor correlation tends to underestimate, Roth 1979), an SDoB above 2.4 (ft/lb^(1/3) instead of m/kg^(1/3)?; an imperial value between about 1.0 and 2.4 cannot be told apart and passes, so check the unit), a Richards & Moore range beyond Lundborg's maximum (the trajectory without drag holds up to it, p. 23), a vertical hole, Roth's calibrated equations near their minimum c/m, and a linear charge implying a density below 300 kg/m3. A density in g/cc is an error.
 - **Charge column shorter than 1 m:** `compare` uses the actual charge mass (kg) instead of the linear charge, as Richards & Moore prescribe, and warns.
 - **Hole angle** is measured from the vertical. A vertical hole gives 0 m of stemming ejection, with a warning (the source says vertical holes need an adjustment).
 - **Diameters are in mm** (the Lundborg source uses inches; the library converts and rejects values that look like inches or metres).
@@ -279,7 +286,9 @@ A complete, runnable version with synthetic data is in [the worked case 05](http
 Langefors-Kihlström is listed but not implemented, because the two secondary sources that give its equation disagree,
 pending the 1978 book), lays the holes inside a blast outline, assigns firing times (row or V sequence), computes the
 charge per hole and writes a DXF (outline, crest on its own layer `CRESTA`, holes by row or by delay, labels and tie-in).
-The DXF needs the optional extra `dxf`. The facts and marks are on [the documentation site](https://miqueas.dev/blastingpy/en/).
+The DXF needs the optional extra `dxf`. With delays, Ash's rows are drilled at b = 1.4 B but the front row stands at B
+from the face (IC 8550, Fig. 2): the table gives both (`burden_m`, `front_burden_m`) and `layout` takes both. Konya's
+`konya_kr` = 0.9 is for the third and later rows or buffer blasts (FHWA Table 6.2). The facts and marks are on [the documentation site](https://miqueas.dev/blastingpy/en/).
 
 ```python
 import numpy as np
@@ -321,7 +330,9 @@ spacing, a layout by zones (relief, cut, stoping, buffer, contour, lifters) chec
 damage circles, delays by rings from the cut outward, the charge by zone, a DXF and a plot of the face. The DXF needs
 the extra `dxf` and the plot (`plotting.plot_heading`) the extra `viz`. `section` builds arched (semicircular by
 default), rectangular and segmental crowns (`shape="segmental", rise_m=...`: one arc through the wall tops and the
-apex); any other section is given as a polygon or read from a DXF with `io.read_dxf_outline`.
+apex); any other section is given as a polygon or read from a DXF with `io.read_dxf_outline`. The stoping holes go on
+a triangular grid from the cut (default) or, since 0.3.1, in rows parallel to the buffer (`stoping="rows"`), which
+leaves fewer fill holes to close gaps.
 
 ```python
 from blastingpy import heading, plotting
@@ -340,14 +351,26 @@ plotting.plot_heading(holes)                                                 # n
 ```
 
 **Verification.** The pressure and damage-radius formulas and the contour spacing are Primary: they follow Hustrulid &
-Johnson (2008) with the page and equation recorded in each result. The co-volume relation of the wall pressure comes
-from later authors (Hustrulid 2007) and is marked PrimaryLaterAuthors. The layout geometry (the zones, the cut squares,
+Johnson (2008) with the page and equation recorded in each result. The co-volume of the wall pressure,
+alpha = 1.1·e^(−0.473/v), is HJ eq. 11 and comes from Hustrulid (2007, eq. 55-57), whose published examples it
+reproduces (321, 115 and 130 MPa). The layout geometry (the zones, the cut squares,
 the gap fill), the rings and the charge are the library's own design rules, not formulas of the paper. HJ's drift
 (Fig. 1, p. 2) is 4.5 m wide with 4.0 m walls and a segmental crown with a 0.5 m rise, about 19.5 m2
 (`section(4.5, 4.5, shape="segmental", rise_m=0.5)`); HJ (p. 6) report 40 holes excluding the cut, and this rule
-gives 56 on that section, fully covered (the example prints the comparison). The paper's printed
-alpha_e = 0.56 and Pw = 272 MPa (pp. 9-10) are errata and are not used. Not validated against a blast. A complete
+gives 56 on that section with the grid and 52 with rows (5 fill holes instead of 14), fully covered either way (the
+example prints the comparison). HJ eq. 12-13 and their
+example (alpha_h = 0.17, alpha_e = 0.56, Pw = 272 MPa, pp. 9-10) multiply by v and are errata; computed right the
+example gives 0.976, 0.746 and 248 MPa. Versions up to 0.3.0 used that erratum and gave too low a wall pressure for
+dense explosives (NaN above about 1300 kg/m3). Not validated against a blast. A complete
 example is in `examples/07-heading-niosh/` of the source distribution.
+
+## Validation
+
+`examples/08-validation/run.py` compares 92 BlastingPy results with numbers printed in the published sources (tables,
+worked examples and figure labels) for every module: site-law fits, criteria, peak vector sum, airblast, flyrock, near
+field, bench pattern and drift face. No reference value comes from BlastingPy. Each tolerance is half a unit of the
+last printed digit unless the README of the example says why it is wider. The script ends in `assert`, and the test
+suite runs it.
 
 ## Conventions
 
@@ -357,7 +380,7 @@ example is in `examples/07-heading-niosh/` of the source distribution.
   BIVDEP practice. For a one-sided 95 % bound use `attenuation.fit(events, z=attenuation.normal_quantile(0.95))`
   (z = 1.645). `max_charge` and `predict_ppv` use the upper bound by default; pass `attenuation.Level.Median` for
   the median.
-- **Warnings.** Ground-vibration fits with fewer than 30 events (the airblast fit does not warn about it), `beta <= 0` and predictions outside the fitted range of distance or
+- **Warnings.** Ground-vibration fits with fewer than 30 events (the airblast fit does not warn about it), any fit with R² below 0.70 (BIVDEP, p. 4), `beta <= 0` and predictions outside the fitted range of distance or
   charge come with warnings (`law.warnings`, `result.warnings`). A law with `beta <= 0` is refused for predictions.
   A law with `sigma == 0` or `z == 0` (for example `make_site_law` without `sigma`) has an upper bound equal to the
   median: its predictions at the upper bound warn that the result has no safety margin.
@@ -437,9 +460,9 @@ finite number > 0 (`f_min` may be 0); anything else is refused when the profile 
 
 ## Not included yet
 
-The five blocks planned for version 0.1 are in; what follows is not part of it. Each block lists what it leaves out,
-and why, at the end of its section ([Airblast](#airblast), [Flyrock](#flyrock), [Near field](#near-field)). In ground
-vibration: the laws Langefors-Kihlstrom, Ghosh-Daemen and CMRI, and the standards UNE 22381, AS 2187.2, BS 6472-2,
+Each block lists what it leaves out, and why, in its section ([Airblast](#airblast), [Flyrock](#flyrock),
+[Near field](#near-field), [Bench pattern](#bench-pattern), [Underground drift face](#underground-drift-face)); neither
+the bench pattern nor the drift face has been compared with a measured blast. In ground vibration: the laws Langefors-Kihlstrom, Ghosh-Daemen and CMRI, and the standards UNE 22381, AS 2187.2, BS 6472-2,
 SS 4604866, SN 640312a and NBR 9653 are not included because no source with their formulas or values has been read.
 DIN 4150-3 line 1 and the upper-floor criteria, the OSMRE Figure 1 curve and BS 7385-2 line 1 below 4 Hz are also out.
 Three seismograph formats (THOR, Blastware with header, histogram) are not validated against a real file. Details in
@@ -451,7 +474,7 @@ If BlastingPy helps your work, please cite it (the metadata is in `CITATION.cff`
 source distribution):
 
 > Quintanilla Ventura, M. (2026). *BlastingPy: blast vibration, airblast, flyrock and near-field analysis for mining*
-> (version 0.3.0) [Computer software]. https://doi.org/10.5281/zenodo.25163543
+> (version 0.3.1) [Computer software]. https://doi.org/10.5281/zenodo.25163543
 
 Each result also records the method and source it follows (`MethodInfo`); cite that original source as well.
 

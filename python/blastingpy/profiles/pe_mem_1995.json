@@ -20,7 +20,7 @@
     {
       "id": "distance-table",
       "kind": "distance_table",
-      "structure": {"en": "Structures near the blast (table copied from 30 CFR 816.67)", "es": "Estructuras cercanas a la voladura (cuadro tomado de 30 CFR 816.67)"},
+      "structure": {"en": "Dwellings, public buildings, schools, churches, community or institutional buildings outside the blasting area (table copied from 30 CFR 816.67)", "es": "Viviendas, edificios públicos, colegios, iglesias y edificios comunales o institucionales fuera del área de voladura (cuadro tomado de 30 CFR 816.67)"},
       "verification": "V1",
       "reference": "Table 'Velocidad máxima partícula pico', p. 33 (PDF p. 23)",
       "note": {

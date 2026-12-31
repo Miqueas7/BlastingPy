@@ -43,6 +43,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -56,10 +57,12 @@ namespace blastingpy::pattern {
 enum class Initiation { Delayed, Instantaneous };
 enum class ExplosiveClass { LowDensity, Average, Dense };
 
+// front_burden_m: distancia de la cara libre a la primera fila; burden_m es la distancia entre filas.
 struct BlastDesign {
     double burden_m, spacing_m, stemming_m, subdrill_m;
     MethodInfo info;
     std::string note;
+    double front_burden_m;
 };
 
 inline BlastDesign konya(double diameter_mm, double bench_height_m, double rock_density_kg_m3,
@@ -89,12 +92,17 @@ inline BlastDesign konya(double diameter_mm, double bench_height_m, double rock_
         if (!note.empty()) note += "; ";
         note += "stiffness ratio L/B <= 1 is outside the FHWA spacing range (1 < L/B)";
     }
+    if (kr != 1.0) {
+        if (!note.empty()) note += "; ";
+        note += "Kr applies to the third and subsequent rows or to buffer blasts; the first two rows use Kr = 1 "
+                "(FHWA Table 6.2, p. 113)";
+    }
     return {b_ft * units::m_per_ft, s_ft * units::m_per_ft, 0.7 * b_ft * units::m_per_ft,
             0.3 * b_ft * units::m_per_ft,
             {"FHWA-HI-92-001", Verification::Primary,
              "Konya & Walter (1991), FHWA-HI-92-001: burden eq. 6.2 p. 110, corrections pp. 112-114, stemming eq. 6.4 "
              "p. 115, subdrill eq. 6.6 p. 118, spacing eqs. 7.1-7.4 pp. 158-162"},
-            note};
+            note, b_ft * units::m_per_ft};
 }
 
 inline BlastDesign ash(double diameter_mm, ExplosiveClass cls, Initiation initiation) {
@@ -102,7 +110,7 @@ inline BlastDesign ash(double diameter_mm, ExplosiveClass cls, Initiation initia
     const double kb = cls == ExplosiveClass::LowDensity ? 25.0 : cls == ExplosiveClass::Dense ? 35.0 : 30.0;
     const double b_ft = kb * (diameter_mm / units::mm_per_in) / 12.0;
     const bool delayed = initiation == Initiation::Delayed;
-    // Marco de la malla perforada, como Konya: con retardos las filas se perforan a b = 1,4·B (p. 15).
+    // Con retardos las filas se perforan a b = 1,4·B (p. 15); la primera va a B de la cara (Fig. 2, plano A, p. 5).
     const double drilled_b_ft = delayed ? 1.4 * b_ft : b_ft;
     const double s_ft = delayed ? 1.0 * drilled_b_ft : 2.0 * b_ft;
     return {drilled_b_ft * units::m_per_ft, s_ft * units::m_per_ft, 0.7 * b_ft * units::m_per_ft,
@@ -111,8 +119,10 @@ inline BlastDesign ash(double diameter_mm, ExplosiveClass cls, Initiation initia
              "Ash's ratios in Pugliese (1972), USBM IC 8550: K_B p. 14, K_S pp. 14-15, K_J p. 15, K_T p. 16 "
              "(averages of Table 1, p. 16)"},
             delayed ? "delayed: burden_m is the drilled row distance b = 1.4*B and spacing_m = K_S*b (square pattern, "
-                      "IC 8550 p. 15), while stemming and subdrill use the true burden B"
-                    : ""};
+                      "IC 8550 p. 15); the front row goes at front_burden_m = B from the face (Fig. 2, plan A), and "
+                      "stemming and subdrill use B"
+                    : "",
+            b_ft * units::m_per_ft};
 }
 
 inline BlastDesign lopez_jimeno(double diameter_mm, double ucs_mpa) {
@@ -134,7 +144,7 @@ inline BlastDesign lopez_jimeno(double diameter_mm, double ucs_mpa) {
     return {k[0] * d_m, k[1] * d_m, k[2] * d_m, k[3] * d_m,
             {"LopezJimeno2003", Verification::Secondary,
              "Lopez Jimeno et al. (2003) table by UCS, as adapted in U. Cantabria OCW, Tema 3.1 (Perez Alvarez), p. 18"},
-            note};
+            note, k[0] * d_m};
 }
 
 /*
@@ -148,7 +158,10 @@ inline BlastDesign lopez_jimeno(double diameter_mm, double ucs_mpa) {
  *   desde 0 con las filas no vacías, pero el desfase del tresbolillo sigue la paridad de la fila de la grilla.
  * - En cada extremo de cada tramo de la fila, si el hueco hasta el contorno pasa de S/2, va un taladro de borde en
  *   el punto medio. Un tramo sin taladros de la grilla no lleva ninguno.
- * - front_off_ids: taladros de la fila 0 cuya distancia a la cresta real difiere de B en más de front_tolerance·B.
+ * - La fila 0 va a front_burden_m de la cresta (por omisión, burden_m) y las demás cada burden_m: con Ash y retardos,
+ *   B y b = 1,4·B (IC 8550, Fig. 2, plano A).
+ * - front_off_ids: taladros de la fila 0 cuya distancia a la cresta real difiere de front_burden_m en más de
+ *   front_tolerance·front_burden_m.
  *   Esa distancia sale en crest_distance_m: es el burden real de la fila 0.
  * - Tope: si área/(B·S) o profundidad/B pasa de 1 000 000 se rechaza antes de generar (unidades en mm, B diminuto).
  * Todo se calcula en un marco local (t a lo largo de u, v sobre n, origen O) para no perder precisión con UTM.
@@ -173,8 +186,11 @@ inline double segment_distance(double px, double py, double ax, double ay, doubl
 }  // namespace detail
 
 inline Layout layout(const std::vector<Point>& outline, const std::vector<Point>& crest, double burden_m,
-                     double spacing_m, Arrangement arrangement, double front_tolerance = 0.20) {
+                     double spacing_m, Arrangement arrangement, double front_tolerance = 0.20,
+                     double front_burden_m = std::numeric_limits<double>::quiet_NaN()) {
     validation::require_positive(burden_m, "burden_m");
+    if (std::isnan(front_burden_m)) front_burden_m = burden_m;
+    validation::require_positive(front_burden_m, "front_burden_m");
     validation::require_positive(spacing_m, "spacing_m");
     validation::require_non_negative(front_tolerance, "front_tolerance");
     if (arrangement == Arrangement::Square)
@@ -248,8 +264,8 @@ inline Layout layout(const std::vector<Point>& outline, const std::vector<Point>
     double first_v = 0, last_v = 0;
     int row = 0;  // fila informada: solo cuenta las que tienen taladros
     // r es la fila de la grilla; más allá del vértice más lejano no hay interior.
-    for (int r = 0; (r + 1) * burden_m < depth; ++r) {
-        const double v = (r + 1) * burden_m;
+    for (int r = 0; front_burden_m + r * burden_m < depth; ++r) {
+        const double v = front_burden_m + r * burden_m;
         std::vector<double> cuts;
         for (std::size_t i = 0; i < tv.size(); ++i) {
             const auto& a = tv[i];
@@ -296,7 +312,7 @@ inline Layout layout(const std::vector<Point>& outline, const std::vector<Point>
             d = std::min(d, detail::segment_distance(hx, hy, crest[j].x - o.x, crest[j].y - o.y,
                                                      crest[j + 1].x - o.x, crest[j + 1].y - o.y));
         out.crest_distance_m[i] = d;
-        if (std::fabs(d - burden_m) > front_tolerance * burden_m) out.front_off_ids.push_back(h.id);
+        if (std::fabs(d - front_burden_m) > front_tolerance * front_burden_m) out.front_off_ids.push_back(h.id);
     }
     out.rear_gap_m = depth - last_v;
     return out;
@@ -304,8 +320,9 @@ inline Layout layout(const std::vector<Point>& outline, const std::vector<Point>
 
 /*
  * Secuencia de encendido: firing_times_ms(). Decisión de diseño (§4.3), no fórmula publicada; la V se cotejó con
- * Konya y Walter (1991), FHWA-HI-92-001, figs. 7.15 y 7.16 (p. 178 del PDF) y 7.22 (p. 181): los números de retardo
- * valen fila + |columna − columna del vértice|, con el vértice en la misma columna en todas las filas
+ * Konya y Walter (1991), FHWA-HI-92-001, figs. 7.15 y 7.16 (p. 178 del PDF; la fig. 7.22, p. 181, es un escalón y
+ * no una V): los números de retardo valen fila + |columna − columna del vértice|, con el vértice en la misma
+ * columna en todas las filas
  * (4 3 2 1 2 3 4 / 5 4 3 2 3 4 5 / 6 5 4 3 4 5 6). Aquí con retardos de fila y de taladro propios:
  * - i es el rango del taladro en su fila por along_m, contado desde el lado de inicio (Left = along_m menor).
  * - Row: t = r·row_delay + i·hole_delay. V: t = r·row_delay + |i − i_v(r)|·hole_delay.
