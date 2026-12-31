@@ -566,3 +566,32 @@ TEST(HeadingLayout, StopingRowsCoverWithLessFill) {
     ASSERT_GT(stoping.size(), static_cast<std::size_t>(fills(rows)));  // hay ayudas de las filas, no solo relleno
     for (const auto& h : stoping) EXPECT_GE(chain_distance(poly, h.x, h.y), p.stoping_rd_m - 1e-6) << h.id;
 }
+
+// R10: el empuje desde la pared se repite (en una hornacina, alejarse de un lado acerca al otro) y, donde ningún lugar
+// a >= Rd de todas las paredes sirve, el punto queda sin cubrir sin que se agote fill_cap.
+TEST(HeadingLayout, FillPushRepeatsAndLeavesUncoveredWhatNoHoleCanReach) {
+    const std::vector<Point> poly{{-2.5, 0}, {2.5, 0},   {2.5, 1},   {2.8, 1},
+                                  {2.8, 1.4}, {2.5, 1.4}, {2.5, 4}, {-2.5, 4}};
+    const hd::LayoutParams p{0.5, 0.7, 0.7, 1.2, 0.3};
+    const auto lay = hd::layout(poly, p);
+    for (const auto& h : lay.holes)
+        if (h.fill) EXPECT_GE(chain_distance(poly, h.x, h.y), p.stoping_rd_m - 1e-9) << h.id;
+    // En la boca de la hornacina (alto 0,4): a Rd de sus dos esquinas. Un solo empuje no llega a este sitio.
+    const double x = 2.5 - std::sqrt(0.3 * 0.3 - 0.2 * 0.2);
+    EXPECT_TRUE(std::any_of(lay.holes.begin(), lay.holes.end(),
+                            [&](const auto& h) { return h.fill && std::hypot(h.x - x, h.y - 1.2) < 1e-3; }));
+    EXPECT_FALSE(lay.uncovered.empty());
+    EXPECT_LT(lay.coverage, 1.0);
+    EXPECT_FALSE(lay.fill_cap_hit);
+}
+
+// Arranque a 15 cm del piso: el empuje de un hueco del piso caería dentro del último cuadrado; se rechaza.
+TEST(HeadingLayout, FillNeverEntersTheLastSquare) {
+    hd::LayoutParams p{0.4, 0.6, 0.15, 0.3, 0.3};
+    p.cut = hd::Cut{{0.3, 0.65}, 102.0, {1.0}};
+    const auto lay = hd::layout(hd::section(2.0, 4.0, NAN, hd::Shape::Rectangular), p);
+    for (const auto& h : lay.holes)
+        if (h.fill) EXPECT_GT(std::max(std::fabs(h.x - 0.3), std::fabs(h.y - 0.65)), 0.5) << h.id;
+    EXPECT_FALSE(lay.uncovered.empty());
+    EXPECT_FALSE(lay.fill_cap_hit);
+}

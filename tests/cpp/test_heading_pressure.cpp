@@ -86,3 +86,23 @@ TEST(HeadingPressure, PressureInfo) {
     EXPECT_EQ(pd.source, "Hustrulid & Johnson (2008), NIOSH, PDF p. 7, eq. 1");
     EXPECT_EQ(pe.source, "Hustrulid & Johnson (2008), NIOSH, PDF p. 7, eq. 3");
 }
+
+// Cada rechazo nombra su parámetro, no solo lanza std::invalid_argument.
+TEST(HeadingPressure, RejectsNamingTheParameter) {
+    const auto message = [](const auto& f) -> std::string {
+        try {
+            f();
+        } catch (const std::invalid_argument& e) {
+            return e.what();
+        }
+        return "did not throw";
+    };
+    const std::string prefix = "Domain error [BlastingPy]: parameter ";
+    EXPECT_EQ(message([] { hd::wall_pressure(1560, 820, 30, 54); }).find(prefix + "'charge_diameter_mm'"), 0u);
+    const auto rho = message([] { hd::wall_pressure(1560, 2.65, 54, 30); });
+    EXPECT_EQ(rho.find(prefix + "'explosive_density_kg_m3'"), 0u) << rho;
+    EXPECT_NE(rho.find("not 0.82"), std::string::npos) << rho;
+    EXPECT_EQ(message([] { hd::detonation_pressure_mpa(820, 0); }).find(prefix + "'vod_km_s'"), 0u);
+    EXPECT_EQ(message([] { hd::explosion_pressure_mpa(820, NAN); }).find(prefix + "'vod_km_s'"), 0u);
+    EXPECT_EQ(message([] { hd::wall_pressure(NAN, 820, 54, 30); }).find(prefix + "'explosion_pressure_mpa'"), 0u);
+}

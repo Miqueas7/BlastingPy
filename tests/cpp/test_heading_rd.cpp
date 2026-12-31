@@ -73,3 +73,29 @@ TEST(HeadingContour, Info) {
     EXPECT_EQ(info.verification, Verification::Primary);
     EXPECT_EQ(info.source, "Hustrulid & Johnson (2008), NIOSH, PDF p. 14, eq. 27-28");
 }
+
+TEST(HeadingRd, ExactSources) {
+    const std::string head = "Hustrulid & Johnson (2008), NIOSH, PDF p. ";
+    EXPECT_EQ(hd::rd_ash(38, 25).info.source, head + "11, eq. 17");
+    EXPECT_EQ(hd::rd_energy(38, 820, 1.0, 2650).info.source, head + "11, eq. 19");
+    EXPECT_EQ(hd::rd_pressure(38, 3150, 1550, 2650).info.source, head + "12, eq. 20");
+}
+
+TEST(HeadingRd, AshRatioIsKb) { EXPECT_DOUBLE_EQ(hd::rd_ash(38, 27.5).rd_over_rh, 27.5); }
+
+TEST(HeadingContour, RejectsNamingTheParameter) {
+    const auto expect_param = [](const auto& f, const std::string& name) {
+        try {
+            f();
+            ADD_FAILURE() << "did not throw: " << name;
+        } catch (const std::invalid_argument& e) {
+            const std::string what = e.what();
+            EXPECT_EQ(what.find("Domain error [BlastingPy]: parameter '" + name + "'"), 0u) << what;
+        }
+    };
+    expect_param([] { hd::contour_spacing_m(0, 100, 10); }, "hole_diameter_mm");
+    expect_param([] { hd::contour_spacing_m(38, -1, 10); }, "wall_pressure_mpa");
+    expect_param([] { hd::contour_spacing_m(38, 100, 0); }, "tensile_strength_mpa");
+    expect_param([] { hd::contour_spacing_m(38, 100, -10); }, "tensile_strength_mpa");
+    expect_param([] { hd::contour_spacing_max_m(38, 0, 10); }, "ucs_mpa");
+}
