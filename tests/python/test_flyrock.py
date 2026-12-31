@@ -50,6 +50,15 @@ def test_compare_table():
     assert "2 to 8" in " ".join(out.attrs["critiques"])
 
 
+def test_compare_warns_richards_moore_beyond_lundborg():
+    # R&M (p. 23): the trajectory without drag holds up to Lundborg's safe distance. B = 1 m, k = 27: ~1680 m vs 905 m
+    out = fl.compare(holes(burden_m=[1.0, 2.6, 2.6]), k=27.0)
+    assert out["rm_max_m"][0] > out["lundborg_max_m"][0]
+    w = [x for x in out.attrs["warnings"] if "beyond Lundborg" in x]
+    assert len(w) == 1 and "rows [0]" in w[0] and "p. 23" in w[0]
+    assert not any("beyond Lundborg" in x for x in fl.compare(holes(), k=13.5).attrs["warnings"])
+
+
 def test_compare_optional_models():
     out = fl.compare(holes(sdob_m_kg13=0.6, powder_factor_kg_m3=1.0), k=13.5)
     assert out["mckenzie_2018_m"][0] == pytest.approx(fl.mckenzie_max_range(0.6, 165))

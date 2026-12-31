@@ -166,7 +166,8 @@ def mckenzie_max_range(sdob_m_kg13: float, diameter_mm: float) -> float:
     """McKenzie (2018) maximum range 10 SDoB^-2.167 d^0.667 in m; SDoB in m/kg^(1/3), supplied by the user.
 
     Warns when SDoB is above 2.4, the end of the scale McKenzie (2018) shows: an SDoB in ft/lb^(1/3) is about 2.5 times
-    larger and gives a range about 7 times shorter.
+    larger and gives a range about 7 times shorter. An imperial SDoB between about 1.0 and 2.4 cannot be told apart
+    from a metric one and passes without a warning: check the unit yourself.
     """
     out = _fr.mckenzie_max_range(sdob_m_kg13, diameter_mm)
     if sdob_m_kg13 > _SDOB_SCALE_END:
@@ -362,6 +363,11 @@ def compare(holes: pd.DataFrame, *, k: float, g: float = standard_gravity) -> pd
         sizes = ", ".join(f"{v:.0f}" for v in sorted(set(out.loc[envelope, "lundborg_max_m"])))
         warns.append(f"Lundborg's diameter-only maximum, {sizes} m, exceeds the hole-specific models (more than twice "
                      f"max_model_m): the choice of model is the engineer's; rows {list(out.index[envelope])}")
+    beyond = out["rm_max_m"] > out["lundborg_max_m"]
+    if beyond.any():
+        warns.append("rm_max_m is beyond Lundborg's maximum (lundborg_max_m): Richards & Moore's trajectory without drag "
+                     "holds up to Lundborg's safe distance, and beyond 200-300 m rock size and shape govern the range "
+                     f"(Richards & Moore, p. 23); rows {list(out.index[beyond])}")
     wide = out["max_model_m"] > 2.0 * out["rm_max_m"]
     if wide.any():
         warns.append("max_model_m is more than twice rm_max_m: the models disagree widely, and choosing one is the "
