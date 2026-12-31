@@ -344,6 +344,26 @@ def test_fft_frequency_keeps_peaks_within_6_db():
     assert waveform.fft_frequency(_two_tones(0.6, 1.0), 1024.0) == (30.0, (30.0, 10.0))
 
 
+def test_fft_frequency_finds_a_tone_between_bins():
+    # 30.5 Hz falls between the 1 Hz bins of a 1 s record: without zero padding it lost 36 % and dropped below 6 dB
+    f, peaks = waveform.fft_frequency(_two_tones(1.0, 0.0) + 0.6 * np.sin(2 * np.pi * 30.5 * np.arange(1024) / 1024.0),
+                                      1024.0)
+    assert f == 10.0 and peaks == (10.0, pytest.approx(30.5, abs=0.125))
+
+
+def test_analyze_warns_a_6_db_peak_below_the_zero_crossing_frequency():
+    # 60 Hz at 25 mm/s plus 10 Hz at 20 mm/s: the zero-crossing frequency at the peak is about 39 Hz, the spectrum has
+    # 10 Hz within 6 dB; frequency-based criteria are stricter at 10 Hz (USBM RI 8507)
+    t = np.arange(2048) / 1024.0
+    x = 25 * np.sin(2 * np.pi * 60 * t) + 20 * np.sin(2 * np.pi * 10 * t)
+    rec = from_arrays({"transverse": x, "vertical": 0.1 * x, "longitudinal": 0.1 * x}, 1024.0,
+                      units={"geophone": "mm/s"}, pretrigger_s=0.0)
+    s = waveform.analyze(rec)
+    low = [w for w in s.warnings if "within 6 dB" in w]
+    assert len(low) == 3 and "'transverse'" in low[0] and "10 Hz" in low[0]
+    assert not any("within 6 dB" in w for w in waveform.analyze(_record()).warnings)
+
+
 def test_fft_frequency_of_a_flat_signal_is_nan():
     for x in (np.zeros(64), np.full(64, 0.1)):
         f, peaks = waveform.fft_frequency(x, 1024.0)
@@ -386,10 +406,10 @@ def test_fft_peak_in_the_lowest_bins_warns_to_use_the_zero_crossing_frequency():
     rec = blastingpy.datasets.synthetic_record(holes=3, delay_ms=17, frequency_hz=25)
     with pytest.warns(UserWarning, match=r"envelope or a trend.*zero-crossing frequency"):
         f, _ = waveform.fft_frequency(rec.channels["transverse"], rec.sample_rate_hz)
-    assert f == 0.5
+    assert f <= 2 / 2.0  # two lowest bins of a 2 s record
     summary = waveform.analyze(rec)
     low = [w for w in summary.warnings if "envelope or a trend" in w]
-    assert len(low) == 1 and "'transverse'" in low[0] and "0.5 Hz" in low[0]
+    assert any("'transverse'" in w for w in low) and all("'mic'" not in w for w in low)
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # una oscilación limpia no avisa
         assert waveform.fft_frequency(_burst(1.0, 20.0), FS)[0] == pytest.approx(20.0, abs=1.0)

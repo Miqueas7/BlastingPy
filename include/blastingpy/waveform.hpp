@@ -135,7 +135,8 @@ inline ZcFrequency zero_crossing_frequency(const std::vector<double>& x, double 
 
     double half_samples;
     if (method == ZcMethod::WholeSamples) {
-        half_samples = static_cast<double>(i1 - i0 - 1);
+        // Una muestra en cero exacto es el cruce: vale media muestra por extremo (con datos cuantizados es común).
+        half_samples = static_cast<double>(i1 - i0 - 1) + 0.5 * (x[i0] == 0.0) + 0.5 * (x[i1] == 0.0);
     } else {
         const double t0 = static_cast<double>(i0) + x[i0] / (x[i0] - x[i0 + 1]);
         const double t1 = static_cast<double>(i1 - 1) + x[i1 - 1] / (x[i1 - 1] - x[i1]);

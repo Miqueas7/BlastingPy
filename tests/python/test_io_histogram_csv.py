@@ -220,6 +220,14 @@ def test_csv_positive_start_warns_and_zero_pretrigger(tmp_path):
     assert any("first sample" in w and "shifted" in w for w in rec.warnings)
 
 
+def test_csv_time_in_milliseconds_warns(tmp_path):
+    # a time column in ms reads as 1.024 Hz: no blast seismograph samples that slowly
+    rec = read_waveform_csv(_csv_file(tmp_path, _csv(time=_T * 1000)), columns=MAP, units=UNITS, time_column="t")
+    assert any("milliseconds" in w for w in rec.warnings)
+    rec = read_waveform_csv(_csv_file(tmp_path, _csv(time=_T)), columns=MAP, units=UNITS, time_column="t")
+    assert not any("milliseconds" in w for w in rec.warnings)
+
+
 def test_csv_non_uniform_time_is_error(tmp_path):
     t = _T.copy()
     t[10:] += 3 / FS  # tres pasos de salto

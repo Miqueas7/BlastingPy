@@ -92,12 +92,16 @@ seismograph's own software shows.
 - **Renamed channels** are not recognized by the Instantel readers: use
   `read_waveform_csv(..., columns=..., units=..., sep="\t")` (`units=` is required there).
 - **Zero-crossing frequency.** `analyze(zc_method="interpolated")` (default) interpolates the crossings; `"instantel"`
-  counts whole samples and flags a frequency above 100 fs / 1024 Hz. The frequency is NaN when the record edge cuts the
+  counts whole samples (a sample exactly at zero is the crossing and counts half) and flags a frequency above
+  100 fs / 1024 Hz. The frequency is NaN when the record edge cuts the
   half cycle of the peak or, with `"instantel"`, above that limit. The verdict is then `not_comparable` against a
   frequency-dependent curve, never a guess.
 - **Vector sum.** `pvs_mm_s` is the real vector sum (maximum of the sum of squares sample by sample); the pseudo vector
   sum is the square root of the sum of the squares of the three component peaks, an upper bound of the real one.
-- **FFT.** `fft_frequency` takes the dominant frequency of the whole record and lists the peaks within 6 dB of the largest.
+- **FFT.** `fft_frequency` takes the dominant frequency of the whole record, zero-padded 8 times so that a tone between
+  bins keeps its amplitude, and lists the peaks within 6 dB of the largest. The events table carries the zero-crossing
+  frequency; when a geophone has a peak within 6 dB below 0.8 times it, `analyze` warns: a frequency-based criterion
+  can be exceeded at that lower frequency.
   When the dominant peak is in the two lowest bins (f <= 2 / T, T the record length), as with several holes that
   interfere, the spectrum is dominated by the record's envelope or a trend, not by an oscillation: `fft_frequency`
   warns (`UserWarning`) and `analyze` adds it to its warnings. Use the zero-crossing frequency then.

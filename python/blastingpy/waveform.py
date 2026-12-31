@@ -12,13 +12,16 @@ Conventions
 * ``zc_method="interpolated"`` interpolates the zero crossings linearly (a design variant, no limit);
   ``"instantel"`` counts whole samples and flags ``above_limit`` over ``100 * fs / 1024`` Hz. The frequency is NaN
   unless ``zc_status == "ok"``, so an event row never carries a frequency the method could not stand behind.
-* The FFT frequency is the largest bin of ``|rfft(x - mean)|`` (bin 0 excluded); ``fft_peaks_6db_hz`` lists the local
+* The FFT frequency is the largest bin of ``|rfft(x - mean, n=8 N)|`` (bin 0 excluded, zero-padded 8 times); ``fft_peaks_6db_hz`` lists the local
   maxima with at least half the largest amplitude (6 dB), largest first. When it falls in the two lowest bins
   (``f <= 2 / T``) a warning says that the spectrum is dominated by the envelope or a trend: use the zero-crossing
   frequency.
 * dB(L) is ``20 * log10(PSPL / 20e-6 Pa)``; a zero PSPL gives NaN, not minus infinity.
 * The event row uses ``ppv_kind = "component_max"``: ``ppv_mm_s`` is the largest geophone peak and ``frequency_hz``
   its zero-crossing frequency (ties: transverse, vertical, longitudinal).
+* When a geophone has a peak within 6 dB below 0.8 times its zero-crossing frequency (0.8 is a design choice), a
+  warning says so: the events table carries the zero-crossing frequency only, and a criterion that depends on the
+  frequency could be exceeded at the lower one.
 * When at least 90 % of the nonzero geophone samples have 3 significant figures or fewer, a warning says that the
   acceleration and the displacement depend on the precision the signal was exported with.
 """
@@ -50,6 +53,8 @@ _ZC_STATUS = {_core.ZcStatus.Ok: "ok", _core.ZcStatus.AboveLimit: "above_limit",
               _core.ZcStatus.Incomplete: "incomplete", _core.ZcStatus.NotComputable: "not_computable"}
 _P_REF_PA = 20e-6  # presión de referencia del dB(L)
 _PRECISION_SHARE = 0.9
+_FFT_PADDING = 8  # relleno de ceros de la FFT (elección de diseño probada en la validación del 30-12-2026)
+_BELOW_ZC = 0.8  # aviso si un pico a 6 dB cae bajo 0,8·ZC (elección de diseño)
 _PRECISION_WARNING = ("at least 90 % of the nonzero geophone samples have 3 significant figures or fewer: the peak "
                       "acceleration and displacement depend on the precision the signal was exported with")
 
@@ -112,7 +117,8 @@ def _choice(name: str, value, table: dict):
 def fft_frequency(x, sample_rate_hz: float) -> tuple[float, tuple[float, ...]]:
     """Dominant frequency (Hz) of ``x`` and the spectral peaks within 6 dB of it, largest first.
 
-    The spectrum is ``|numpy.fft.rfft(x - mean(x))|`` without bin 0. A local maximum is a bin larger than its left
+    The spectrum is ``|numpy.fft.rfft(x - mean(x), n=8 * len(x))|`` without bin 0: the zero padding interpolates it, so
+    a tone between the ``1 / T`` bins keeps its amplitude. A local maximum is a bin larger than its left
     neighbour and not smaller than its right one (the last bin compares only to the left); those with at least half
     the largest amplitude are kept. A flat signal, or one that varies only at rounding level so that no
     peak is kept, has no frequency: ``(nan, ())``. When the dominant peak is in one of the two lowest bins
@@ -123,6 +129,12 @@ def fft_frequency(x, sample_rate_hz: float) -> tuple[float, tuple[float, ...]]:
     if low:
         warnings.warn(_low_bin_message(f), UserWarning, stacklevel=2)
     return f, peaks
+
+
+def _below_zc_message(name: str, c: ChannelSummary, f: float) -> str:
+    return (f"'{name}' has a spectral peak within 6 dB at {f:.3g} Hz, below its zero-crossing frequency "
+            f"({c.zc_frequency_hz:.3g} Hz) that the events table uses: frequency-based criteria are stricter at low "
+            f"frequency, so check the verdict at {f:.3g} Hz too")
 
 
 def _low_bin_message(f: float, name: str | None = None) -> str:
@@ -144,10 +156,11 @@ def _fft(x, sample_rate_hz: float) -> tuple[float, tuple[float, ...], bool]:
         raise _param_error("x", f"must be a one-dimensional signal with at least 2 samples. Received shape {x.shape}")
     if not np.all(np.isfinite(x)):
         raise _param_error("x", "must not contain NaN or infinite values")
-    if np.ptp(x) == 0.0:  # señal plana (también toda en cero): x − media no siempre da cero exacto
+    if np.ptp(x) <= 1e-12 * np.max(np.abs(x)):  # plana o al nivel del redondeo (también toda en cero)
         return math.nan, (), False
-    amp = np.abs(np.fft.rfft(x - x.mean()))
-    freqs = np.fft.rfftfreq(x.size, 1.0 / sample_rate_hz)
+    # Relleno de ceros a 8N: un tono entre bins perdía hasta 36 % (3,9 dB) y salía de los 6 dB (validación 30-12-2026).
+    amp = np.abs(np.fft.rfft(x - x.mean(), n=_FFT_PADDING * x.size))
+    freqs = np.fft.rfftfreq(_FFT_PADDING * x.size, 1.0 / sample_rate_hz)
     i = np.arange(1, amp.size)
     right = np.append(amp[2:], -np.inf)  # el último bin solo se compara con el izquierdo
     local = i[(amp[1:] > amp[:-1]) & (amp[1:] >= right)]
@@ -156,7 +169,7 @@ def _fft(x, sample_rate_hz: float) -> tuple[float, tuple[float, ...], bool]:
         return math.nan, (), False
     kept = kept[np.argsort(-amp[kept], kind="stable")]
     peaks = tuple(float(f) for f in freqs[kept])
-    return peaks[0], peaks, bool(kept[0] <= 2)  # bins 1 y 2: f <= 2 / T
+    return peaks[0], peaks, bool(peaks[0] <= 2.0 * sample_rate_hz / x.size)  # f <= 2 / T: los dos bins más bajos
 
 
 def _has_three_figures(x: np.ndarray) -> np.ndarray:
@@ -210,6 +223,9 @@ def analyze(record: Record, *, zc_method: str = "interpolated", acceleration: st
 
     warns = list(record.warnings)
     warns += [_low_bin_message(c.fft_frequency_hz, name) for name, (c, low) in done.items() if low]
+    warns += [_below_zc_message(name, c, min(c.fft_peaks_6db_hz)) for name, c in channels.items()
+              if name in _GEOPHONES and c.fft_peaks_6db_hz and math.isfinite(c.zc_frequency_hz)
+              and min(c.fft_peaks_6db_hz) < _BELOW_ZC * c.zc_frequency_hz]
     geo = [record.channels[g] for g in _GEOPHONES if g in record.channels]
     if geo:
         pooled = np.concatenate(geo)

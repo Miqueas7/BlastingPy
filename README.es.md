@@ -95,12 +95,16 @@ que muestra el software de tu sismógrafo.
 - **Canales renombrados:** los lectores de Instantel no los reconocen; usa
   `read_waveform_csv(..., columns=..., units=..., sep="\t")` (ahí `units=` es obligatorio).
 - **Frecuencia por cruce por cero.** `analyze(zc_method="interpolated")` (por omisión) interpola los cruces;
-  `"instantel"` cuenta muestras enteras y marca una frecuencia sobre 100 fs / 1024 Hz. La frecuencia es NaN cuando el
+  `"instantel"` cuenta muestras enteras (una muestra en cero exacto es el cruce y cuenta media) y marca una frecuencia
+  sobre 100 fs / 1024 Hz. La frecuencia es NaN cuando el
   borde del registro corta el medio ciclo del pico o, con `"instantel"`, sobre ese tope. El veredicto es entonces
   `not_comparable` contra una curva que depende de la frecuencia, nunca una suposición.
 - **Suma vectorial.** `pvs_mm_s` es la suma vectorial real (máximo de la suma de cuadrados muestra a muestra); la seudo
   suma vectorial es la raíz de la suma de los cuadrados de los tres picos de componente, una cota superior de la real.
-- **FFT.** `fft_frequency` toma la frecuencia dominante de todo el registro y lista los picos a 6 dB del mayor.
+- **FFT.** `fft_frequency` toma la frecuencia dominante de todo el registro, con relleno de ceros de 8 veces para que un
+  tono entre bins no pierda amplitud, y lista los picos a 6 dB del mayor. La tabla de eventos lleva la frecuencia por
+  cruces por cero; si un geófono tiene un pico a 6 dB por debajo de 0,8 veces esa frecuencia, `analyze` avisa: un
+  criterio que depende de la frecuencia puede excederse en esa frecuencia más baja.
   Cuando el pico dominante cae en los dos bins más bajos (f <= 2 / T, T la duración del registro), como con varios
   pozos que interfieren, el espectro lo domina la envolvente del registro o una tendencia, no una oscilación:
   `fft_frequency` avisa (`UserWarning`) y `analyze` lo agrega a sus avisos. Usa entonces la frecuencia por cruces por

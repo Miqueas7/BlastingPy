@@ -958,6 +958,9 @@ def _csv_column(cells, label: str, name: str, decimal) -> np.ndarray:
     return out
 
 
+_MIN_PLAUSIBLE_FS = 100.0  # Hz; un sismógrafo de voladura muestrea a cientos o miles (elección de diseño)
+
+
 def _real(value) -> bool:
     return isinstance(value, (int, float, np.number)) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -986,6 +989,9 @@ def _time_axis(t: np.ndarray, sample_rate_hz, pretrigger_s) -> tuple[float, floa
     t0 = float(intercept)
     half = step / 2
     warns: list[str] = []
+    if fs < _MIN_PLAUSIBLE_FS:
+        warns.append(f"the time column gives {fs:g} Hz, below any blast seismograph: is it in milliseconds? The time "
+                     "column must be in seconds")
     if t0 < -half:
         pre = -t0
     else:
