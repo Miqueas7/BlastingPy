@@ -481,3 +481,39 @@ def test_unicode_line_separator_does_not_split_a_line(tmp_path):
 def test_invalid_decimal_argument(tmp_path):
     with pytest.raises(ValueError, match="decimal"):
         read_instantel_ascii(_write(tmp_path, _minimal()), sample_rate_hz=FS, units=UNITS, decimal=";")
+
+
+# ---------------------------------------------------------------- validación 31-12-2026 (lectores)
+
+
+def test_thor_csv_export(tmp_path):
+    # the CSV export of THOR quotes every field: "Key","Value" lines, then the names and one quoted row per sample
+    head = [f'"{k}","{v}"' for k, v in THOR_HEADER]
+    body = [",".join(f'"{n}"' for n in NAMES)]
+    body += [",".join(f'"{SIGNAL[n][i]:.5f}"' for n in NAMES) for i in range(N)]
+    rec = read_instantel_ascii(_write(tmp_path, "\n".join(head + body) + "\n", crlf=True))
+    assert rec.source == "instantel-thor-csv"
+    assert rec.format_evidence == "third-party-parser"
+    assert rec.sample_rate_hz == 1024.0 and rec.pretrigger_s == 0.25
+    assert rec.start == datetime(2026, 1, 15, 10, 20, 30)
+    assert rec.metadata["EventType"] == "Full Waveform"
+    _assert_signal(rec)
+    assert any("THOR CSV" in w for w in rec.warnings)
+
+
+BW_UNITS = ["Event Type : Waveform", "Sample Rate : 1024 sps", "Units : mm/s and dB(L)"]
+
+
+def test_blastware_units_line_wins_over_a_pa_in_free_text(tmp_path):
+    # «Pa» in a client or place name no longer cancels the dB hint (the file was unreadable)
+    text = _blastware_header(BW_UNITS + ["Client: Sector Pa Norte"]) + "\t".join(NAMES) + "\n" + _rows()
+    rec = read_instantel_ascii(_write(tmp_path, text))
+    assert "mic" not in rec.channels and any("mic channel dropped" in w for w in rec.warnings)
+    np.testing.assert_allclose(rec.channels["transverse"], SIGNAL["Tran"], atol=1e-5)
+
+
+def test_blastware_mic_in_db_rejects_a_pressure_in_units(tmp_path):
+    # before, units={"mic": "pa"} read the dB(L) column as Pa: 99.99 "Pa" instead of 2 Pa
+    text = _blastware_header(BW_UNITS) + "\t".join(NAMES) + "\n" + _rows()
+    with pytest.raises(ValueError, match=r"parameter 'units'.*header says dB"):
+        read_instantel_ascii(_write(tmp_path, text), units={"geophone": "mm/s", "mic": "pa"})

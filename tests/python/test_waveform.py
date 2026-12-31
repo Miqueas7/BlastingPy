@@ -82,12 +82,13 @@ def test_acceleration_displacement_and_vector_sums_come_from_the_core():
     for name in ("transverse", "vertical", "longitudinal"):
         x = ch[name]
         c = s.channels[name]
-        a = core.peak_acceleration(x, FS, core.DiffMethod.Central).value / core.standard_gravity_mm_s2
+        # forward differences: the default since 0.3.1
+        a = core.peak_acceleration(x, FS, core.DiffMethod.Forward).value / core.standard_gravity_mm_s2
         assert c.peak_acceleration_g == pytest.approx(a, rel=1e-12)
         assert c.peak_displacement_mm == pytest.approx(core.peak_displacement(x, FS).value, rel=1e-12)
-    forward = waveform.analyze(rec, acceleration="forward").channels["vertical"].peak_acceleration_g
-    a_fwd = core.peak_acceleration(ch["vertical"], FS, core.DiffMethod.Forward).value / core.standard_gravity_mm_s2
-    assert forward == pytest.approx(a_fwd, rel=1e-12)
+    central = waveform.analyze(rec, acceleration="central").channels["vertical"].peak_acceleration_g
+    a_c = core.peak_acceleration(ch["vertical"], FS, core.DiffMethod.Central).value / core.standard_gravity_mm_s2
+    assert central == pytest.approx(a_c, rel=1e-12)
     mic = s.channels["mic"]
     assert math.isnan(mic.peak_acceleration_g) and math.isnan(mic.peak_displacement_mm)
     pvs = core.vector_sum_peak(ch["transverse"], ch["vertical"], ch["longitudinal"])

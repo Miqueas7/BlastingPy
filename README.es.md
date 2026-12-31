@@ -75,8 +75,9 @@ Una versión completa y ejecutable con datos sintéticos está en [el caso resue
 |---|---|---|
 | `read_instantel_ascii`, mínimo (`Tran Vert Long MicL` y filas) | `real-file` | Sin metadatos: pasa `sample_rate_hz` (y `pretrigger_s`). |
 | `read_instantel_ascii`, THOR | `third-party-parser` | **No validado contra un archivo real**: construido desde la descripción de un lector de terceros. |
-| `read_instantel_ascii`, Blastware con encabezado (tabla o bloques) | `manual-only` | **No validado contra un archivo real**: construido desde el manual; el registro lleva un aviso. Solo los separadores por omisión: encabezado entre comillas dobles y valores de los bloques separados por comas. Las unidades del encabezado son una pista: manda `units=`, con un aviso. |
-| `read_instantel_histogram` | `manual-only` | **No validado contra un archivo real**: construido desde el manual; devuelve un DataFrame con un aviso en `attrs`. |
+| `read_instantel_ascii`, CSV de THOR (cada campo entre comillas dobles) | `third-party-parser` | Estructura y claves del encabezado tomadas de exportaciones públicas de THOR; el lector no se ha corrido sobre un archivo real. |
+| `read_instantel_ascii`, Blastware con encabezado (tabla o bloques) | `manual-only` | **No validado contra un archivo real**: construido desde el manual; el registro lleva un aviso. Solo los separadores por omisión: encabezado entre comillas dobles y valores de los bloques separados por comas. Las unidades del encabezado son una pista: manda `units=`, con un aviso; si hay una línea `Units :` (Blastware 10.7) solo cuenta esa línea, y si da el micrófono en dB, una presión en `units=` es un error (las muestras son un nivel sonoro). Contrastado con la estructura de 67 exportaciones públicas de Blastware 10.74: PPV, PVS, tiempos y desplazamiento coinciden con el encabezado. |
+| `read_instantel_histogram` | `manual-only` | **No validado contra un archivo real**: construido desde el manual; devuelve un DataFrame con un aviso en `attrs`; las líneas `"Clave : Valor"` entre comillas antes de las columnas van a `attrs["metadata"]`. |
 | `read_waveform_csv` | `user` | Cualquier marca o canales renombrados (`columns=`, `units=`, `sep="\t"`); acepta notación científica. |
 | `read_obspy` (extra `seismic`) | `user` | miniSEED, SAC y otros formatos que lee ObsPy. |
 
@@ -110,7 +111,9 @@ que muestra el software de tu sismógrafo.
   `fft_frequency` avisa (`UserWarning`) y `analyze` lo agrega a sus avisos. Usa entonces la frecuencia por cruces por
   cero.
 - **Aceleración y desplazamiento.** Dependen de la precisión del archivo exportado: con tres cifras significativas o
-  menos el resumen avisa. El desplazamiento integra cada medio ciclo como la suma de V por el paso de tiempo y divide
+  menos el resumen avisa. Desde la 0.3.1 la aceleración usa por omisión diferencias hacia adelante, como el sismógrafo
+  (a menos de 2 % del valor que reportan Blastware y THOR en 86 exportaciones públicas); las centrales, por omisión hasta
+  la 0.3.0, daban hasta 25 % menos a 4096 sps (`analyze(..., acceleration="central")` las conserva). El desplazamiento integra cada medio ciclo como la suma de V por el paso de tiempo y divide
   entre dos el mayor, como describe el manual de Instantel.
 
 ## Airblast

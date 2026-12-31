@@ -201,12 +201,13 @@ def _channel(name: str, x: np.ndarray, record: Record, zc_method, diff_method) -
                           peak_displacement_mm=disp_mm), low
 
 
-def analyze(record: Record, *, zc_method: str = "interpolated", acceleration: str = "central") -> RecordSummary:
+def analyze(record: Record, *, zc_method: str = "interpolated", acceleration: str = "forward") -> RecordSummary:
     """Analyze every channel of ``record`` and the record as a whole (see the module docstring).
 
     ``zc_method`` is ``"interpolated"`` or ``"instantel"`` (whole samples with Instantel's limits); ``acceleration``
-    is ``"central"`` or ``"forward"`` differences. The vector sums need the three geophones (NaN otherwise); the mic
-    values need the microphone (NaN otherwise).
+    is ``"forward"`` (default since 0.3.1: it matches the peak acceleration Blastware and THOR report, within 2 % on
+    86 public exports) or ``"central"`` differences (up to 25 % lower at 4096 sps; the default until 0.3.0). The
+    vector sums need the three geophones (NaN otherwise); the mic values need the microphone (NaN otherwise).
     """
     if not isinstance(record, Record):
         raise _param_error("record", f"must be a blastingpy.io.Record. Received: {type(record).__name__}")

@@ -395,3 +395,11 @@ def test_csv_time_rounded_to_microseconds_snaps_rate_and_pretrigger(tmp_path, fs
     rec = read_waveform_csv(_csv_file(tmp_path, text), columns={"transverse": "X"}, units=UNITS, time_column="t")
     assert rec.sample_rate_hz == float(fs) and rec.pretrigger_s == 0.25
     assert not any("snap" in w or "round" in w for w in rec.warnings)
+
+
+def test_histogram_after_the_monitor_header(tmp_path):
+    # the monitor's quoted "Key : Value" lines before the columns go to metadata (validation 31-12-2026, E5)
+    top = '"Event Type : Full Histogram"\n"Sample Rate : 1024 sps"\n\n'
+    df = read_instantel_histogram(_write(tmp_path, top.encode("utf-8") + _hist()))
+    pd.testing.assert_frame_equal(df, read_instantel_histogram(_write(tmp_path, _hist(), "plain.txt")))
+    assert df.attrs["metadata"] == {"header_1": "Event Type : Full Histogram", "header_2": "Sample Rate : 1024 sps"}

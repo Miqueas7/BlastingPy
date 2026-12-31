@@ -73,8 +73,9 @@ A complete, runnable version with synthetic data is in [the worked case 02](http
 |---|---|---|
 | `read_instantel_ascii`, minimal (`Tran Vert Long MicL` and rows) | `real-file` | No metadata: pass `sample_rate_hz` (and `pretrigger_s`). |
 | `read_instantel_ascii`, THOR | `third-party-parser` | **Not validated against a real file**: built from a third-party parser's description. |
-| `read_instantel_ascii`, Blastware with header (table or blocks) | `manual-only` | **Not validated against a real file**: built from the manual; the record carries a warning. Only the default separators: header in double quotes, block values separated by commas. Header units are a hint: `units=` wins, with a warning. |
-| `read_instantel_histogram` | `manual-only` | **Not validated against a real file**: built from the manual; returns a DataFrame with a warning in `attrs`. |
+| `read_instantel_ascii`, THOR CSV (every field in double quotes) | `third-party-parser` | Layout and header keys taken from public THOR exports; the reader itself has not been run on a real file. |
+| `read_instantel_ascii`, Blastware with header (table or blocks) | `manual-only` | **Not validated against a real file**: built from the manual; the record carries a warning. Only the default separators: header in double quotes, block values separated by commas. Header units are a hint: `units=` wins, with a warning; when a `Units :` line exists (Blastware 10.7) only that line counts, and if it gives the mic in dB a pressure in `units=` is an error (the samples are a sound level). Checked against the structure of 67 public Blastware 10.74 exports: PPV, PVS, times and displacement match the header. |
+| `read_instantel_histogram` | `manual-only` | **Not validated against a real file**: built from the manual; returns a DataFrame with a warning in `attrs`; quoted `"Key : Value"` lines before the columns go to `attrs["metadata"]`. |
 | `read_waveform_csv` | `user` | Any mark or renamed channels (`columns=`, `units=`, `sep="\t"`); scientific notation accepted. |
 | `read_obspy` (extra `seismic`) | `user` | miniSEED, SAC and other formats ObsPy reads. |
 
@@ -106,7 +107,9 @@ seismograph's own software shows.
   interfere, the spectrum is dominated by the record's envelope or a trend, not by an oscillation: `fft_frequency`
   warns (`UserWarning`) and `analyze` adds it to its warnings. Use the zero-crossing frequency then.
 - **Acceleration and displacement.** They depend on the precision of the exported file: with three significant figures or
-  fewer the summary warns. Displacement integrates each half cycle as the sum of V times the time step and halves the
+  fewer the summary warns. The acceleration uses forward differences by default since 0.3.1, as the seismograph does
+  (within 2 % of the value Blastware and THOR report on 86 public exports); central differences, the default until
+  0.3.0, gave up to 25 % less at 4096 sps (`analyze(..., acceleration="central")` keeps them). Displacement integrates each half cycle as the sum of V times the time step and halves the
   largest, as the Instantel manual describes.
 
 ## Airblast
