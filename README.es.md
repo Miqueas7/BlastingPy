@@ -359,7 +359,7 @@ presión en la pared con explosivos densos (NaN por encima de unos 1300 kg/m3). 
   en la práctica de BIVDEP de OSMRE. Para la cota unilateral del 95 % usa
   `attenuation.fit(events, z=attenuation.normal_quantile(0.95))` (z = 1,645). `max_charge` y `predict_ppv` usan la cota
   superior por omisión; pasa `attenuation.Level.Median` para la mediana.
-- **Avisos.** Un ajuste de vibración con menos de 30 eventos (el de sobrepresión no avisa por eso), con `beta <= 0`, o una predicción fuera del rango de distancia o de
+- **Avisos.** Un ajuste de vibración con menos de 30 eventos (el de sobrepresión no avisa por eso), cualquier ajuste con R² menor de 0,70 (BIVDEP, p. 4), con `beta <= 0`, o una predicción fuera del rango de distancia o de
   carga del ajuste traen avisos (`law.warnings`, `result.warnings`). Una ley con `beta <= 0` no se usa para predecir.
   Una ley con `sigma == 0` o `z == 0` (por ejemplo, `make_site_law` sin `sigma`) tiene la cota superior igual a la
   mediana: sus predicciones con la cota avisan que el resultado no tiene margen de seguridad.

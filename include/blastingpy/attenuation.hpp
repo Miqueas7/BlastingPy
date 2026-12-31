@@ -294,6 +294,11 @@ inline SiteLaw fit_site_law(const std::vector<double>& distance_m, const std::ve
     // Recomendación de BIVDEP (p. 4, punto 17), no requisito: por eso es aviso y no error. Es de vibración: ninguna
     // fuente del sprint 3 da un mínimo de eventos para el aire.
     if (n < 30 && !air) f.warnings.push_back("fewer than 30 events: OSMRE BIVDEP (2019) asks for a minimum of 30");
+    // BIVDEP (p. 4, punto 18), para PPV y sobrepresión: R² no menor de 0,70; menos no invalida los datos (más dispersión).
+    if (f.r_squared < 0.70)
+        f.warnings.push_back("R^2 = " + validation::detail::num(f.r_squared) +
+                             " is below 0.70: OSMRE BIVDEP (2019, p. 4) asks for at least 0.70 for a reliable "
+                             "approximation; a lower one means more scatter, not invalid data");
     if (f.beta <= 0.0)
         f.warnings.push_back(std::string("attenuation exponent beta is not positive (") +
                              (air ? "overpressure" : "PPV") +

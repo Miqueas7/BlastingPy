@@ -369,7 +369,7 @@ example is in `examples/07-heading-niosh/` of the source distribution.
   BIVDEP practice. For a one-sided 95 % bound use `attenuation.fit(events, z=attenuation.normal_quantile(0.95))`
   (z = 1.645). `max_charge` and `predict_ppv` use the upper bound by default; pass `attenuation.Level.Median` for
   the median.
-- **Warnings.** Ground-vibration fits with fewer than 30 events (the airblast fit does not warn about it), `beta <= 0` and predictions outside the fitted range of distance or
+- **Warnings.** Ground-vibration fits with fewer than 30 events (the airblast fit does not warn about it), any fit with R² below 0.70 (BIVDEP, p. 4), `beta <= 0` and predictions outside the fitted range of distance or
   charge come with warnings (`law.warnings`, `result.warnings`). A law with `beta <= 0` is refused for predictions.
   A law with `sigma == 0` or `z == 0` (for example `make_site_law` without `sigma`) has an upper bound equal to the
   median: its predictions at the upper bound warn that the result has no safety margin.
