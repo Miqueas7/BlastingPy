@@ -580,6 +580,9 @@ inline FaceLayout layout(const std::vector<pattern::Point>& outline, const Layou
 
     const auto poly = detail::normalized(outline);
     const std::size_t n = poly.size();
+    // Las esquinas de los cuadrados se comprueban abajo; en una sección no convexa el centro puede caer fuera solo.
+    if (p.cut && !detail::inside(poly, p.cut->center.x, p.cut->center.y))
+        validation::detail::fail("cut", "center is outside the outline (center x in m)", p.cut->center.x);
     double ymin = INFINITY, x0 = INFINITY, x1 = -INFINITY, ymax = -INFINITY;
     for (const auto& q : poly) {
         ymin = std::min(ymin, q.y - poly[0].y), ymax = std::max(ymax, q.y - poly[0].y);

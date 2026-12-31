@@ -74,6 +74,18 @@ def test_read_outline_rejects_open_outline(tmp_path):
         io.read_dxf_outline(f, outline_layer="C", crest_layer="K")
 
 
+def test_read_outline_in_utm_keeps_every_vertex(tmp_path):
+    # np.allclose's relative tolerance was 85 m at a northing of 8 500 000 m: a vertex vanished, an open outline passed
+    utm = RECT * [1.2, 1.3] + [500000.0, 8500000.0]
+    f = tmp_path / "utm.dxf"
+    _write(f, [("C", utm.tolist(), True), ("K", (CREST + [500000.0, 8500000.0]).tolist(), False)])
+    outline, _ = io.read_dxf_outline(f, outline_layer="C", crest_layer="K")
+    np.testing.assert_allclose(outline, utm, rtol=0, atol=1e-6)
+    _write(f, [("C", utm.tolist(), False), ("K", CREST.tolist(), False)])
+    with pytest.raises(ValueError, match="closed"):
+        io.read_dxf_outline(f, outline_layer="C", crest_layer="K")
+
+
 def test_read_outline_rejects_two_polylines(tmp_path):
     f = tmp_path / "r.dxf"
     _write(f, [("C", RECT.tolist(), True), ("C", (RECT + 100).tolist(), True), ("K", CREST.tolist(), False)])
@@ -206,3 +218,10 @@ def test_delay_layers_keep_fractional_delays_apart(tmp_path):
     pt.to_dxf(h, f, outline=RECT, crest=CREST, layers_by="delay")
     names = {la.dxf.name for la in ezdxf.readfile(f).layers}
     assert {"RETARDO_0016.6", "RETARDO_0017.4", "RETARDO_0034"} <= names
+
+
+def test_dxf_rejects_holes_without_finite_coordinates(tmp_path):
+    h = _holes()
+    h.loc[h.index[0], "y_m"] = float("nan")
+    with pytest.raises(ValueError, match=r"Domain error \[BlastingPy\].*'holes'.*finite x_m"):
+        pt.to_dxf(h, tmp_path / "n.dxf", outline=RECT, crest=CREST)

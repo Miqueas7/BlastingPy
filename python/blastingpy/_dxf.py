@@ -30,11 +30,25 @@ def layer_names(defaults: dict, given: dict | None) -> dict:
 
 def diameters(holes, diameter_mm) -> np.ndarray:
     """Hole diameters in mm: the ``diameter_mm`` column, else the argument (an error if neither)."""
+    import pandas as pd
     if "diameter_mm" in holes.columns:
-        return holes["diameter_mm"].to_numpy(dtype=float)
+        d = pd.to_numeric(holes["diameter_mm"], errors="coerce").to_numpy(dtype=float)
+        if not (np.isfinite(d) & (d > 0)).all():
+            raise _error("diameter_mm", "must be finite and > 0 in every hole of the DataFrame")
+        return d
     if diameter_mm is not None and _number(diameter_mm) and diameter_mm > 0:
         return np.full(len(holes), float(diameter_mm))
     raise _error("diameter_mm", "is required when holes has no 'diameter_mm' column (finite and > 0)")
+
+
+def require_finite_xy(holes) -> None:
+    """A ValueError if any hole has a NaN or infinite ``x_m`` / ``y_m`` (ezdxf would write ``nan`` into the file)."""
+    import pandas as pd
+    xy = holes[["x_m", "y_m"]].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+    bad = ~np.isfinite(xy).all(axis=1)
+    if bad.any():
+        raise _error("holes", f"has {int(bad.sum())} hole(s) without finite x_m / y_m (first hole_id: "
+                     f"{holes['hole_id'].to_numpy()[bad][0]!r})")
 
 
 def finish(doc, msp, path) -> None:

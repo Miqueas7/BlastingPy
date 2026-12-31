@@ -432,6 +432,15 @@ TEST(HeadingLayout, CutOutsideThrows) {
                        "the cut square 1 does not fit in the section");
 }
 
+TEST(HeadingLayout, CutCenterOutsideANonConvexOutlineThrows) {
+    // A 0,1 m slot from the left wall reaches the center; the corners of a 0,3 m square stay inside the section.
+    const std::vector<Point> slot{{-2.25, 0}, {2.25, 0}, {2.25, 4}, {-2.25, 4}, {-2.25, 1.45}, {0.05, 1.45},
+                                  {0.05, 1.35}, {-2.25, 1.35}};
+    auto p = paper_with_cut();
+    p.cut->squares_m = {0.3};
+    expect_throws_with([&] { hd::layout(slot, p); }, "center is outside the outline");
+}
+
 TEST(HeadingLayout, PaperDriftIsFullyCovered) {
     const auto poly = hd::section(4.5, 4.0, 2.25, hd::Shape::Arched);
     const auto lay = hd::layout(poly, paper_with_cut());

@@ -543,3 +543,33 @@ def test_charge_warns_when_crushing_cannot_be_checked(face):
 def test_public_functions_reject_bools_and_strings(call, name):
     with pytest.raises(ValueError, match=rf"Domain error \[BlastingPy\]: parameter '{name}'"):
         call()
+
+
+def test_to_dxf_rejects_holes_without_finite_coordinates(face, tmp_path):
+    for bad in (float("nan"), float("inf")):
+        d = face.copy()
+        d.attrs = dict(face.attrs)
+        d.loc[d.index[3], "x_m"] = bad
+        with pytest.raises(ValueError, match=r"Domain error \[BlastingPy\].*'holes'.*finite x_m"):
+            heading.to_dxf(d, tmp_path / "c.dxf")
+
+
+def test_sequence_after_charge_recomputes_the_charge_per_delay(face):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)  # all at 0.5 s breaks the zone order on purpose
+        charged = heading.charge(heading.sequence(face, delays_s=DELAYS), hole_length_m=2.4, advance_m=2.2,
+                                 charges=CHARGES)
+        again = heading.sequence(charged, delays_s={z: [0.5] * (4 if z == "cut" else 1) for z in DELAYS})
+    # every hole now fires at 0.5 s: the maximum per delay is the total charge, not the old ring maximum
+    assert again.attrs["max_charge_per_delay_kg"] == pytest.approx(again["charge_kg"].sum())
+    assert again.attrs["max_charge_per_delay_kg"] > charged.attrs["max_charge_per_delay_kg"]
+
+
+def test_sequence_with_a_repeated_index_keeps_each_hole_its_own_delay(face):
+    plain = heading.sequence(face, delays_s=DELAYS)
+    dup = face.copy()
+    dup.attrs = dict(face.attrs)
+    dup.index = np.arange(len(dup)) // 2  # labels repeat in pairs
+    h = heading.sequence(dup, delays_s=DELAYS)
+    np.testing.assert_array_equal(h["delay_s"].to_numpy(), plain["delay_s"].to_numpy())
+    np.testing.assert_array_equal(h["ring"].to_numpy(), plain["ring"].to_numpy())

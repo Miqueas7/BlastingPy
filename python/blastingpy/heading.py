@@ -361,7 +361,8 @@ def sequence(holes: pd.DataFrame, *, delays_s: dict) -> pd.DataFrame:
     must be there. Cut: one time per square (``ring`` = ``square``). Other zones: with k times, the holes sorted by
     distance to ``attrs["cut_center"]`` (ties by ``hole_id``) are split into k rings of near-equal size, the nearest
     first. Relief holes get ``ring`` = -1 and NaN times. A ``UserWarning`` (also in ``attrs["warnings"]``) names a pair
-    of zones whose first times do not follow cut, stoping, buffer, contour, lifter.
+    of zones whose first times do not follow cut, stoping, buffer, contour, lifter. On a frame that already went
+    through :func:`charge`, ``attrs["max_charge_per_delay_kg"]`` is recomputed for the new times.
     """
     _need_frame(holes, "hole_id", "zone", "square", "x_m", "y_m", "charged")
     if not isinstance(delays_s, dict):
@@ -383,21 +384,20 @@ def sequence(holes: pd.DataFrame, *, delays_s: dict) -> pd.DataFrame:
         if zone not in delays_s:
             raise _error("delays_s", f"must have the zone '{zone}' (it has charged holes)")
         times = _times(zone, delays_s[zone])
-        idx = out.index[sel]
         if zone == "cut":
-            squares = int(out.loc[idx, "square"].max()) + 1
+            squares = int(out.loc[sel, "square"].max()) + 1
             if len(times) != squares:
                 raise _error("delays_s", f"['cut'] must have one time per cut square ({squares}). Received: {len(times)}")
-            rings = out.loc[idx, "square"].to_numpy()
+            rings = out.loc[sel, "square"].to_numpy()
         else:
-            z = out.loc[idx]
+            z = out.loc[sel]
             # rounded so mirror-symmetric holes tie exactly and the tie falls to hole_id
             dist = np.round(np.hypot(z["x_m"].to_numpy() - center[0], z["y_m"].to_numpy() - center[1]), 9)
             rank = np.empty(len(z), dtype=int)
             rank[np.lexsort((z["hole_id"].to_numpy(), dist))] = np.arange(len(z))
             rings = rank * len(times) // len(z)
-        out.loc[idx, "ring"] = rings
-        out.loc[idx, "delay_s"] = np.asarray(times)[rings]
+        out.loc[sel, "ring"] = rings  # máscara, no etiquetas: un índice repetido no cruza filas
+        out.loc[sel, "delay_s"] = np.asarray(times)[rings]
         first[zone] = min(times)
     out["firing_time_s"] = out["delay_s"]
     present = [z for z in _ORDER if z in first]
@@ -406,6 +406,8 @@ def sequence(holes: pd.DataFrame, *, delays_s: dict) -> pd.DataFrame:
     for n in notes:
         warnings.warn(n, UserWarning, stacklevel=2)
     out.attrs["warnings"] = tuple(holes.attrs.get("warnings", ())) + tuple(notes)
+    if "charge_kg" in out:  # resecuenciar después de charge(): el máximo por retardo cambia con los tiempos
+        out.attrs["max_charge_per_delay_kg"] = float(out.groupby("delay_s")["charge_kg"].sum().max())
     return out
 
 
@@ -536,9 +538,8 @@ def to_dxf(holes: pd.DataFrame, path, *, outline=None, text_height_m: float = 0.
     seq = "delay_s" in holes.columns
     if seq and "cut_center" not in holes.attrs:
         raise _error("holes", "must be the DataFrame returned by layout(): attrs['cut_center'] is missing")
-    diam = pd.to_numeric(holes["diameter_mm"], errors="coerce")
-    if not (np.isfinite(diam) & (diam > 0)).all():
-        raise _error("diameter_mm", "must be finite and > 0 in every hole of the DataFrame")
+    _dxf.diameters(holes, None)  # la columna es obligatoria aquí: sin ella, Domain error (no KeyError)
+    _dxf.require_finite_xy(holes)
     doc = ezdxf.new("R2010")
     msp = doc.modelspace()
     msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": names["section"]})

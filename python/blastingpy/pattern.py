@@ -272,6 +272,7 @@ def to_dxf(holes: pd.DataFrame, path, *, outline, crest, diameter_mm: float | No
                 "prefix": "FILA_" if layers_by == "row" else "RETARDO_"}
     names = _dxf.layer_names(defaults, layer_names)
     diam = _dxf.diameters(holes, diameter_mm)
+    _dxf.require_finite_xy(holes)
     doc = ezdxf.new("R2010")
     msp = doc.modelspace()
     msp.add_lwpolyline(_points_xy("outline", outline), close=True, dxfattribs={"layer": names["outline"]})
