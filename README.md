@@ -457,9 +457,9 @@ finite number > 0 (`f_min` may be 0); anything else is refused when the profile 
 
 ## Not included yet
 
-The five blocks planned for version 0.1 are in; what follows is not part of it. Each block lists what it leaves out,
-and why, at the end of its section ([Airblast](#airblast), [Flyrock](#flyrock), [Near field](#near-field)). In ground
-vibration: the laws Langefors-Kihlstrom, Ghosh-Daemen and CMRI, and the standards UNE 22381, AS 2187.2, BS 6472-2,
+Each block lists what it leaves out, and why, in its section ([Airblast](#airblast), [Flyrock](#flyrock),
+[Near field](#near-field), [Bench pattern](#bench-pattern), [Underground drift face](#underground-drift-face)); neither
+the bench pattern nor the drift face has been compared with a measured blast. In ground vibration: the laws Langefors-Kihlstrom, Ghosh-Daemen and CMRI, and the standards UNE 22381, AS 2187.2, BS 6472-2,
 SS 4604866, SN 640312a and NBR 9653 are not included because no source with their formulas or values has been read.
 DIN 4150-3 line 1 and the upper-floor criteria, the OSMRE Figure 1 curve and BS 7385-2 line 1 below 4 Hz are also out.
 Three seismograph formats (THOR, Blastware with header, histogram) are not validated against a real file. Details in

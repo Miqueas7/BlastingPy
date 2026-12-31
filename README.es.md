@@ -448,9 +448,9 @@ ser un número finito > 0 (`f_min` puede ser 0); cualquier otra cosa se rechaza 
 
 ## Qué falta todavía
 
-Los cinco bloques previstos para la versión 0.1 ya están; lo que sigue no forma parte de ella. Cada bloque lista lo que
-deja fuera, y por qué, al final de su sección ([Airblast](#airblast), [Flyrock](#flyrock),
-[Campo cercano](#campo-cercano)). En vibración del terreno: las leyes Langefors-Kihlström, Ghosh-Daemen y CMRI, y las
+Cada bloque lista lo que deja fuera, y por qué, en su sección ([Airblast](#airblast), [Flyrock](#flyrock),
+[Campo cercano](#campo-cercano), [Malla de banco](#malla-de-banco), [Frente subterráneo](#frente-subterráneo)); ni la
+malla de banco ni el frente se han comparado con una voladura medida. En vibración del terreno: las leyes Langefors-Kihlström, Ghosh-Daemen y CMRI, y las
 normas UNE 22381, AS 2187.2, BS 6472-2, SS 4604866, SN 640312a y NBR 9653 no entran porque no se leyó ninguna fuente con
 sus fórmulas o valores. Tampoco la línea 1 de DIN 4150-3 ni los criterios del último piso, la curva de la Figura 1 de
 OSMRE ni la línea 1 de BS 7385-2 bajo 4 Hz. Tres formatos de sismógrafo (THOR, Blastware con encabezado e histograma) no

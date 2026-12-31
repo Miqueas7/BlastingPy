@@ -1,13 +1,14 @@
 cff-version: 1.2.0
 message: "If you use BlastingPy in your work, please cite it as below."
 type: software
-title: "BlastingPy: blast vibration, airblast, flyrock and near-field analysis for mining"
+title: "BlastingPy: blast vibration, airblast, flyrock, near-field analysis and blast design for mining"
 doi: 10.5281/zenodo.25163543
 abstract: >-
   Open-source blasting effects library for mining: event records and per-country damage criteria, site attenuation
   laws, waveform analysis and signature-hole superposition, airblast, flyrock range and clearance, near-field
-  vibration (Holmberg-Persson and Heelan models) and the underground drift face designed by gas pressure (Hustrulid &
-  Johnson 2008: damage radius, contour spacing, layout by zones, delays, charge and DXF). C++20 core with a Python
+  vibration (Holmberg-Persson and Heelan models), the surface bench pattern (burden by Konya, Lopez Jimeno and Ash;
+  layout, delays and DXF) and the underground drift face designed by gas pressure (Hustrulid & Johnson 2008: damage
+  radius, contour spacing, layout by zones, delays, charge and DXF). C++20 core with a Python
   API. Every result records the method and the source it follows.
 authors:
   - family-names: "Quintanilla Ventura"
