@@ -553,9 +553,11 @@ def _parse_thor(lines, decimal) -> _Parsed:
                    metadata=meta, warnings=warns)
 
 
-def _header_channel_names(texts: list[str]) -> list[str]:
-    """Channel names of the header line that names the most channels (first such line on ties)."""
-    best: list[str] = []
+def _header_channel_names(texts: list[str], n_blocks: int) -> list[str]:
+    """Channel names of the first header line that names exactly one channel per data block, else [].
+
+    A line naming fewer channels ("Mic Trigger 120 dB(L)", "Location: Long Hill") is free text, not the name row.
+    """
     for text in texts:
         found, seen = [], set()
         for token in re.findall(r"[A-Za-z]+\d*", text):
@@ -563,9 +565,9 @@ def _header_channel_names(texts: list[str]) -> list[str]:
             if _is_channel_token(token) and _ALIASES.get(key, key) not in seen:
                 seen.add(_ALIASES.get(key, key))
                 found.append(token)
-        if len(found) > len(best):
-            best = found
-    return best
+        if len(found) == n_blocks:
+            return found
+    return []
 
 
 def _header_unit(regex, kind: str, texts: list[str], warns: list[str]) -> str | None:
@@ -605,7 +607,7 @@ def _parse_blastware(lines, decimal) -> _Parsed:
     else:  # una línea por canal, muestras separadas por coma
         source = "instantel-blastware-blocks"
         dec = _check_decimal(decimal, ",")
-        names = _header_channel_names(texts)
+        names = _header_channel_names(texts, len(body))
         if not names:
             names = list(_DEFAULT_BLOCK_ORDER)
             warns.append("no channel names in the header: blocks read in the default order "
@@ -1094,7 +1096,7 @@ def _one_polyline(msp, layer: str):
     # make_path pasa del OCS de la entidad al mundo (dibujos espejados) y convierte los arcos en cuerdas
     pts = [(v.x, v.y) for v in path.make_path(e).flattening(_ARC_TOLERANCE_M)]
     pts = np.array(pts, dtype=float)
-    if e.is_closed and len(pts) > 1 and np.allclose(pts[0], pts[-1]):
+    if e.is_closed and len(pts) > 1 and np.allclose(pts[0], pts[-1], rtol=0, atol=1e-6):
         pts = pts[:-1]  # make_path repite el primer punto al cerrar
     return pts, bool(e.is_closed)
 
@@ -1118,7 +1120,7 @@ def read_dxf_outline(path, *, outline_layer: str, crest_layer: str | None = None
                       "coordinates are read as metres; check units (mm vs m?)", UserWarning, stacklevel=2)
     msp = doc.modelspace()
     outline, closed = _one_polyline(msp, outline_layer)
-    if len(outline) > 1 and np.allclose(outline[0], outline[-1]):
+    if len(outline) > 1 and np.allclose(outline[0], outline[-1], rtol=0, atol=1e-6):
         outline, closed = outline[:-1], True
     if not closed:
         raise ValueError(f"layer '{outline_layer}': the outline polyline is not closed (set the closed flag or "

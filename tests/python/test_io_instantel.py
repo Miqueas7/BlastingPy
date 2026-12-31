@@ -257,6 +257,14 @@ def test_blastware_blocks_without_names_use_default_order_with_warning(tmp_path)
     assert any("default order" in w and "Tran, Vert, Long, MicL" in w for w in rec.warnings)
 
 
+@pytest.mark.parametrize("line", ["Mic Trigger 120 dB(L)", "Location: Long Hill Quarry", "Mic: pa."])
+def test_blastware_blocks_ignore_a_stray_channel_word_in_the_header(tmp_path, line):
+    # a free-text line naming fewer channels than blocks is not the name row: default order, not an error
+    rec = read_instantel_ascii(_write(tmp_path, _blastware_header(BW_HEADER + [line]) + _blocks()))
+    _assert_signal(rec)
+    assert any("default order" in w for w in rec.warnings)
+
+
 def test_blastware_block_count_mismatch(tmp_path):
     text = _blastware_header(BW_HEADER) + _blocks(NAMES[:3])
     with pytest.raises(ValueError, match="3") as err:

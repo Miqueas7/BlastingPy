@@ -370,6 +370,16 @@ def test_fft_frequency_of_a_flat_signal_is_nan():
         assert math.isnan(f) and peaks == ()
 
 
+def test_fft_frequency_of_a_single_spike_is_nan():
+    # a spike has a flat spectrum: before, rounding picked a "dominant" 7 Hz and 113 peaks within 6 dB
+    x = np.zeros(1024)
+    x[500] = 1.0
+    f, peaks = waveform.fft_frequency(x, 1024.0)
+    assert math.isnan(f) and peaks == ()
+    f, _ = waveform.fft_frequency(x + 0.5 * np.sin(2 * np.pi * 50 * np.arange(1024) / 1024), 1024.0)
+    assert f == pytest.approx(50, abs=0.2)  # a tone over the spike still dominates
+
+
 @pytest.mark.parametrize("x", [[5.0, 5.0 + 1e-15, 5.0], [1e16, 1e16 + 2, 1e16, 1e16]])
 def test_fft_frequency_of_a_rounding_level_signal_is_nan(x):
     f, peaks = waveform.fft_frequency(np.array(x), 1024.0)

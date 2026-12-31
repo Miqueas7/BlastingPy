@@ -120,8 +120,9 @@ def fft_frequency(x, sample_rate_hz: float) -> tuple[float, tuple[float, ...]]:
     The spectrum is ``|numpy.fft.rfft(x - mean(x), n=8 * len(x))|`` without bin 0: the zero padding interpolates it, so
     a tone between the ``1 / T`` bins keeps its amplitude. A local maximum is a bin larger than its left
     neighbour and not smaller than its right one (the last bin compares only to the left); those with at least half
-    the largest amplitude are kept. A flat signal, or one that varies only at rounding level so that no
-    peak is kept, has no frequency: ``(nan, ())``. When the dominant peak is in one of the two lowest bins
+    the largest amplitude are kept. A flat signal, one that varies only at rounding level so that no
+    peak is kept, or one whose spectrum above ``2 / T`` is all within 6 dB (a single spike: no frequency
+    dominates), has no frequency: ``(nan, ())``. When the dominant peak is in one of the two lowest bins
     (``f <= 2 / T``, ``T`` the record length) it is returned anyway, with a ``UserWarning``: the spectrum is then
     dominated by the record's envelope or a trend (for example several holes interfering), not by an oscillation.
     """
@@ -161,6 +162,9 @@ def _fft(x, sample_rate_hz: float) -> tuple[float, tuple[float, ...], bool]:
     # Relleno de ceros a 8N: un tono entre bins perdía hasta 36 % (3,9 dB) y salía de los 6 dB (validación 30-12-2026).
     amp = np.abs(np.fft.rfft(x - x.mean(), n=_FFT_PADDING * x.size))
     freqs = np.fft.rfftfreq(_FFT_PADDING * x.size, 1.0 / sample_rate_hz)
+    above = amp[2 * _FFT_PADDING + 1:]  # sobre f = 2 / T: abajo la resta de la media deja la caída de un sinc
+    if above.size and above.min() >= 0.5 * amp[1:].max():  # todo a 6 dB (un pulso aislado): no hay dominante
+        return math.nan, (), False
     i = np.arange(1, amp.size)
     right = np.append(amp[2:], -np.inf)  # el último bin solo se compara con el izquierdo
     local = i[(amp[1:] > amp[:-1]) & (amp[1:] >= right)]
