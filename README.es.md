@@ -335,12 +335,15 @@ taladros de relleno. El código de ejemplo es el de la
 [sección en inglés](README.md); un ejemplo completo está en `examples/07-heading-niosh/` de la distribución fuente.
 
 **Verificación.** Las fórmulas de presión y de radio de daño y el espaciamiento del contorno son Primary: siguen a
-Hustrulid y Johnson (2008), con la página y la ecuación en cada resultado. La relación del covolumen viene de autores
-posteriores (Hustrulid 2007) y se marca PrimaryLaterAuthors. La geometría del reparto, los anillos y la carga son reglas
+Hustrulid y Johnson (2008), con la página y la ecuación en cada resultado. El covolumen de la presión en la pared,
+α = 1,1·e^(−0,473/υ), es la ec. 11 de HJ y viene de Hustrulid (2007, ecs. 55-57), cuyos ejemplos publicados reproduce
+(321, 115 y 130 MPa). La geometría del reparto, los anillos y la carga son reglas
 de diseño de la librería, no fórmulas del artículo. La galería de HJ (Fig. 1, p. 2) tiene 4,5 m de ancho, hastiales de
 4,0 m y bóveda rebajada con 0,5 m de flecha, unos 19,5 m2 (`section(4.5, 4.5, shape="segmental", rise_m=0.5)`); HJ
 (p. 6) reportan 40 taladros sin contar el arranque, y esta regla da 56 en esa sección con la red y 52 con filas (5 de
-relleno en vez de 14), cubierta por completo en los dos casos (el ejemplo imprime la comparación). Los valores impresos αe = 0,56 y Pw = 272 MPa (pp. 9-10) son erratas y no se usan. No está validada contra una voladura real.
+relleno en vez de 14), cubierta por completo en los dos casos (el ejemplo imprime la comparación). Las ecs. 12-13 de HJ y su ejemplo (αh = 0,17, αe = 0,56, Pw = 272 MPa, pp. 9-10) multiplican por υ y son
+erratas; bien calculado, el ejemplo da 0,976, 0,746 y 248 MPa. Hasta la 0.3.0 la librería usaba esa errata y daba poca
+presión en la pared con explosivos densos (NaN por encima de unos 1300 kg/m3). No está validada contra una voladura real.
 
 ## Convenciones
 

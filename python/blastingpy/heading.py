@@ -81,9 +81,8 @@ def wall_pressure(*, hole_diameter_mm: float, charge_diameter_mm: float, density
     """Pressure on the borehole wall of a charge of ``charge_diameter_mm`` in a hole of ``hole_diameter_mm``.
 
     Give exactly one of ``explosion_pressure_mpa`` or ``vod_km_s`` (then Pe comes from eq. 3). ``wall_pressure_mpa`` is
-    the co-volume value (HJ eq. 10) when ``co_volume`` is True, else the ideal-gas value (eq. 8). The co-volume relation
-    (Hustrulid 2007) is out of range for dense explosives (above about 1300 kg/m3): the co-volume value is then NaN and
-    a ``UserWarning`` says so. Returns ``wall_pressure_mpa``, ``ideal_wall_pressure_mpa``, the specific volumes
+    the co-volume value (HJ eq. 10) when ``co_volume`` is True, else the ideal-gas value (eq. 8). The co-volume is
+    alpha = 1.1*exp(-0.473/v) (HJ eq. 11; Hustrulid 2007, eq. 55-57); HJ eq. 12-13 and their example are errata. Returns ``wall_pressure_mpa``, ``ideal_wall_pressure_mpa``, the specific volumes
     ``v_e``, ``v_h`` and co-volumes ``alpha_e``, ``alpha_h`` (cm3/g), ``method_id``, ``verification`` and ``source``.
     """
     if (explosion_pressure_mpa is None) == (vod_km_s is None):
@@ -92,12 +91,7 @@ def wall_pressure(*, hole_diameter_mm: float, charge_diameter_mm: float, density
     _need_numbers(optional=True, explosion_pressure_mpa=explosion_pressure_mpa, vod_km_s=vod_km_s)
     pe = explosion_pressure_mpa if vod_km_s is None else _hd.explosion_pressure_mpa(density_kg_m3, vod_km_s)
     w = _hd.wall_pressure(pe, density_kg_m3, hole_diameter_mm, charge_diameter_mm)
-    pw = w.pw_mpa if co_volume else w.pw_ideal_mpa
-    if co_volume and math.isnan(pw):
-        warnings.warn("the co-volume relation (Hustrulid 2007) is outside its range for this density "
-                      f"({density_kg_m3:g} kg/m3); wall_pressure_mpa is NaN. co_volume=False gives the ideal-gas value "
-                      f"({w.pw_ideal_mpa:.0f} MPa)", UserWarning, stacklevel=2)
-    return _with_info({"wall_pressure_mpa": pw, "ideal_wall_pressure_mpa": w.pw_ideal_mpa, "v_e": w.v_e, "v_h": w.v_h,
+    return _with_info({"wall_pressure_mpa": w.pw_mpa if co_volume else w.pw_ideal_mpa, "ideal_wall_pressure_mpa": w.pw_ideal_mpa, "v_e": w.v_e, "v_h": w.v_h,
                        "alpha_e": w.alpha_e, "alpha_h": w.alpha_h}, w.info)
 
 
@@ -480,17 +474,12 @@ def charge(holes: pd.DataFrame, *, hole_length_m: float, advance_m: float, charg
             c["charge_length_m"], c["charge_diameter_mm"], lin]
         out.loc[sel, "charge_kg"] = lin * c["charge_length_m"]
         if "explosion_pressure_mpa" in c or "vod_km_s" in c:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")  # one warning per zone below, not one per hole diameter
-                for d in diam.unique():  # one value per hole diameter in the zone
-                    pw = wall_pressure(hole_diameter_mm=d, charge_diameter_mm=c["charge_diameter_mm"],
-                                       density_kg_m3=c["explosive_density_kg_m3"],
-                                       explosion_pressure_mpa=c.get("explosion_pressure_mpa"),
-                                       vod_km_s=c.get("vod_km_s"))["wall_pressure_mpa"]
-                    out.loc[sel & (out["diameter_mm"] == d), "wall_pressure_mpa"] = pw
-            if out.loc[sel, "wall_pressure_mpa"].isna().any():
-                notes.append(f"zone '{zone}': the co-volume relation (Hustrulid 2007) is outside its range for "
-                             f"{c['explosive_density_kg_m3']:g} kg/m3; wall_pressure_mpa is NaN")
+            for d in diam.unique():  # one value per hole diameter in the zone
+                pw = wall_pressure(hole_diameter_mm=d, charge_diameter_mm=c["charge_diameter_mm"],
+                                   density_kg_m3=c["explosive_density_kg_m3"],
+                                   explosion_pressure_mpa=c.get("explosion_pressure_mpa"),
+                                   vod_km_s=c.get("vod_km_s"))["wall_pressure_mpa"]
+                out.loc[sel & (out["diameter_mm"] == d), "wall_pressure_mpa"] = pw
     if rock_ucs_mpa is not None:
         contour = out[(out["zone"] == "contour") & out["charged"]]
         over = contour[contour["wall_pressure_mpa"] > rock_ucs_mpa]
@@ -500,7 +489,7 @@ def charge(holes: pd.DataFrame, *, hole_length_m: float, advance_m: float, charg
         unchecked = sorted(set(contour.loc[contour["wall_pressure_mpa"].isna(), "zone"]))
         if unchecked:
             notes.append(f"crushing not checked in zones {unchecked}: their wall_pressure_mpa is NaN (no "
-                         "explosion_pressure_mpa or vod_km_s, or the co-volume relation out of range)")
+                         "explosion_pressure_mpa or vod_km_s)")
     for n in notes:
         warnings.warn(n, UserWarning, stacklevel=2)
     by_zone = {z: float(v) for z, v in out.groupby("zone")["charge_kg"].sum().items()}

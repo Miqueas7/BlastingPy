@@ -342,14 +342,17 @@ plotting.plot_heading(holes)                                                 # n
 ```
 
 **Verification.** The pressure and damage-radius formulas and the contour spacing are Primary: they follow Hustrulid &
-Johnson (2008) with the page and equation recorded in each result. The co-volume relation of the wall pressure comes
-from later authors (Hustrulid 2007) and is marked PrimaryLaterAuthors. The layout geometry (the zones, the cut squares,
+Johnson (2008) with the page and equation recorded in each result. The co-volume of the wall pressure,
+alpha = 1.1·e^(−0.473/v), is HJ eq. 11 and comes from Hustrulid (2007, eq. 55-57), whose published examples it
+reproduces (321, 115 and 130 MPa). The layout geometry (the zones, the cut squares,
 the gap fill), the rings and the charge are the library's own design rules, not formulas of the paper. HJ's drift
 (Fig. 1, p. 2) is 4.5 m wide with 4.0 m walls and a segmental crown with a 0.5 m rise, about 19.5 m2
 (`section(4.5, 4.5, shape="segmental", rise_m=0.5)`); HJ (p. 6) report 40 holes excluding the cut, and this rule
 gives 56 on that section with the grid and 52 with rows (5 fill holes instead of 14), fully covered either way (the
-example prints the comparison). The paper's printed
-alpha_e = 0.56 and Pw = 272 MPa (pp. 9-10) are errata and are not used. Not validated against a blast. A complete
+example prints the comparison). HJ eq. 12-13 and their
+example (alpha_h = 0.17, alpha_e = 0.56, Pw = 272 MPa, pp. 9-10) multiply by v and are errata; computed right the
+example gives 0.976, 0.746 and 248 MPa. Versions up to 0.3.0 used that erratum and gave too low a wall pressure for
+dense explosives (NaN above about 1300 kg/m3). Not validated against a blast. A complete
 example is in `examples/07-heading-niosh/` of the source distribution.
 
 ## Conventions

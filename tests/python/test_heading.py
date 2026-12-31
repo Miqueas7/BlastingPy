@@ -29,11 +29,12 @@ def test_pressures_from_vod():
 def test_wall_pressure_example():
     w = _wall()
     assert w["ideal_wall_pressure_mpa"] == pytest.approx(482, rel=0.005)
-    assert w["alpha_h"] == pytest.approx(0.17, rel=0.01)
-    assert w["wall_pressure_mpa"] > 0
+    # alpha = 1.1*exp(-0.473/v) (HJ eq. 11, Hustrulid 2007 eqs. 55-57); HJ prints 0.17, 0.56 and 272 MPa: errata
+    assert (w["alpha_h"], w["alpha_e"]) == (pytest.approx(0.976, rel=0.005), pytest.approx(0.746, rel=0.005))
+    assert w["wall_pressure_mpa"] == pytest.approx(248.1, rel=0.002)
     assert w["method_id"] == "HJ2008-wall-pressure"
-    assert w["verification"] == "PrimaryLaterAuthors"
-    assert "Hustrulid" in w["source"]
+    assert w["verification"] == "Primary"
+    assert "Hustrulid (2007)" in w["source"]
     assert _wall(co_volume=False)["wall_pressure_mpa"] == w["ideal_wall_pressure_mpa"]
 
 
@@ -49,15 +50,21 @@ def test_wall_pressure_needs_one_pressure():
         _wall(vod_km_s=3.9)
 
 
-def test_wall_pressure_out_of_covolume_range_warns_and_gives_nan():
-    with pytest.warns(UserWarning, match="co_volume=False"):
-        w = _wall(density_kg_m3=1500, hole_diameter_mm=38, charge_diameter_mm=38)
-    assert math.isnan(w["wall_pressure_mpa"])
-    assert w["ideal_wall_pressure_mpa"] > 0
+def test_wall_pressure_hustrulid_2007_kleen_cut_c():
+    # Hustrulid (2007), PDF pp. 22-23: 920 kg/m3, 4.268 km/s, 28.7 mm charge in a 50.8 mm hole -> 321 MPa
+    w = _wall(hole_diameter_mm=50.8, charge_diameter_mm=28.7, density_kg_m3=920, explosion_pressure_mpa=None,
+              vod_km_s=4.268)
+    assert w["wall_pressure_mpa"] == pytest.approx(321, rel=0.003)
+
+
+def test_wall_pressure_of_dense_explosives_has_no_warning():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        ideal = _wall(density_kg_m3=1500, hole_diameter_mm=38, charge_diameter_mm=38, co_volume=False)
-    assert ideal["wall_pressure_mpa"] == ideal["ideal_wall_pressure_mpa"]
+        coupled = _wall(density_kg_m3=1500, hole_diameter_mm=38, charge_diameter_mm=38)
+        emulsion = _wall(density_kg_m3=1200, hole_diameter_mm=45, charge_diameter_mm=22, explosion_pressure_mpa=None,
+                         vod_km_s=4.5)
+    assert coupled["wall_pressure_mpa"] == coupled["ideal_wall_pressure_mpa"] == 1560
+    assert emulsion["wall_pressure_mpa"] == pytest.approx(252, rel=0.005)
 
 
 def test_damage_radius_methods_table():
@@ -439,14 +446,17 @@ def test_max_charge_per_delay(face):
         len(face[(face["zone"] == z) & face["charged"]]) * _expected_kg(z) for z in CHARGES))
 
 
-def test_charge_dense_explosive_one_warning_per_zone(face):
-    dense = {**CHARGES, "contour": {**CHARGES["contour"], "explosive_density_kg_m3": 1500.0, "vod_km_s": 5.0}}
-    with pytest.warns(UserWarning, match="co-volume") as rec:
-        h = heading.charge(face, hole_length_m=2.4, advance_m=2.2, charges=dense)
-    assert len(rec) == 1
-    mine = [w for w in h.attrs["warnings"] if "co-volume" in w]
-    assert len(mine) == 1 and "'contour'" in mine[0]
-    assert h[h["zone"] == "contour"]["wall_pressure_mpa"].isna().all()
+def test_charge_dense_emulsion_in_contour_warns_crushing(face):
+    # 1200 kg/m3 at 4.5 km/s, 22 mm in the contour holes: about 250 MPa on the wall, above a UCS of 150 MPa
+    dense = {**CHARGES, "contour": {**CHARGES["contour"], "explosive_density_kg_m3": 1200.0, "vod_km_s": 4.5}}
+    with pytest.warns(UserWarning, match="crush") as rec:
+        h = heading.charge(face, hole_length_m=2.4, advance_m=2.2, charges=dense, rock_ucs_mpa=150.0)
+    assert len(rec) == 1 and not [w for w in h.attrs["warnings"] if "co-volume" in w]
+    c = h[h["zone"] == "contour"]
+    d = float(c["diameter_mm"].iloc[0])
+    assert c["wall_pressure_mpa"].iloc[0] == pytest.approx(heading.wall_pressure(
+        hole_diameter_mm=d, charge_diameter_mm=22.0, density_kg_m3=1200, vod_km_s=4.5)["wall_pressure_mpa"])
+    assert c["wall_pressure_mpa"].min() > 150
 
 
 def test_sequence_rings_exact_with_ties_by_hole_id():
