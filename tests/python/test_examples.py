@@ -142,3 +142,14 @@ def test_heading_niosh_example(tmp_path, monkeypatch, capsys):
     # the README quotes these counts on the paper's section: 56 with the grid, 52 with rows (5 fill instead of 14)
     assert "HJ (p. 6) report 40 holes excluding the cut; this rule gives 56" in lines
     assert any(line.startswith("Stoping in rows: 52 holes excluding the cut (5 fill instead of 14)") for line in lines)
+
+
+EXAMPLE_8 = pathlib.Path(__file__).resolve().parents[2] / "examples" / "08-validation" / "run.py"
+
+
+def test_validation_example(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", [str(EXAMPLE_8), str(tmp_path)])
+    runpy.run_path(str(EXAMPLE_8), run_name="__main__")  # ends in assert: every case within its tolerance
+    lines = capsys.readouterr().out.splitlines()
+    assert "92 comparisons, 0 outside tolerance" in lines  # the README quotes 92
+    assert len((tmp_path / "validation.csv").read_text(encoding="utf-8").splitlines()) == 93

@@ -361,6 +361,14 @@ example gives 0.976, 0.746 and 248 MPa. Versions up to 0.3.0 used that erratum a
 dense explosives (NaN above about 1300 kg/m3). Not validated against a blast. A complete
 example is in `examples/07-heading-niosh/` of the source distribution.
 
+## Validation
+
+`examples/08-validation/run.py` compares 92 BlastingPy results with numbers printed in the published sources (tables,
+worked examples and figure labels) for every module: site-law fits, criteria, peak vector sum, airblast, flyrock, near
+field, bench pattern and drift face. No reference value comes from BlastingPy. Each tolerance is half a unit of the
+last printed digit unless the README of the example says why it is wider. The script ends in `assert`, and the test
+suite runs it.
+
 ## Conventions
 
 - **Units.** Inside the library everything is SI: m, kg, mm/s, Hz. `read_events(units="imperial")` (or a dict per

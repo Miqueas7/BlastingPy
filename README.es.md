@@ -351,6 +351,14 @@ relleno en vez de 14), cubierta por completo en los dos casos (el ejemplo imprim
 erratas; bien calculado, el ejemplo da 0,976, 0,746 y 248 MPa. Hasta la 0.3.0 la librería usaba esa errata y daba poca
 presión en la pared con explosivos densos (NaN por encima de unos 1300 kg/m3). No está validada contra una voladura real.
 
+## Validación
+
+`examples/08-validation/run.py` compara 92 resultados de BlastingPy con números impresos en las fuentes publicadas
+(tablas, ejemplos resueltos y rótulos de figuras) de todos los módulos: ajuste de leyes de sitio, criterios, suma
+vectorial pico, airblast, flyrock, campo cercano, malla de banco y frente subterráneo. Ningún valor de referencia sale
+de BlastingPy. Cada tolerancia es media unidad de la última cifra impresa, salvo donde el README del ejemplo explica
+por qué es mayor. El script termina en `assert` y la suite de pruebas lo corre.
+
 ## Convenciones
 
 - **Unidades.** Dentro de la librería todo es SI: m, kg, mm/s, Hz. `read_events(units="imperial")` (o un diccionario por
