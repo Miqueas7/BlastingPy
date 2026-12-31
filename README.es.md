@@ -284,8 +284,10 @@ Una versión completa y ejecutable con datos sintéticos está en [el caso resue
 Langefors-Kihlström figura pero no está implementado, porque las dos fuentes secundarias que dan su ecuación no
 coinciden, a la espera del libro de 1978), reparte los taladros dentro del contorno de la voladura, asigna los tiempos
 (secuencia por fila o en V), calcula la carga por taladro y escribe un DXF (contorno, cresta en su propia capa `CRESTA`,
-taladros por fila o por retardo, rótulos y amarre). El DXF necesita el extra opcional `dxf`. Los hechos y las marcas
-están en [el sitio de documentación](https://miqueas.dev/blastingpy/).
+taladros por fila o por retardo, rótulos y amarre). El DXF necesita el extra opcional `dxf`. Con retardos, las filas de Ash se perforan a
+b = 1,4 B, pero la primera queda a B de la cara (IC 8550, Fig. 2): la tabla da los dos (`burden_m`, `front_burden_m`) y
+`layout` recibe los dos. El `konya_kr` = 0,9 de Konya es para la tercera fila y siguientes o contra escombro (FHWA,
+tabla 6.2). Los hechos y las marcas están en [el sitio de documentación](https://miqueas.dev/blastingpy/).
 
 ```python
 import numpy as np

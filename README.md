@@ -279,7 +279,9 @@ A complete, runnable version with synthetic data is in [the worked case 05](http
 Langefors-Kihlström is listed but not implemented, because the two secondary sources that give its equation disagree,
 pending the 1978 book), lays the holes inside a blast outline, assigns firing times (row or V sequence), computes the
 charge per hole and writes a DXF (outline, crest on its own layer `CRESTA`, holes by row or by delay, labels and tie-in).
-The DXF needs the optional extra `dxf`. The facts and marks are on [the documentation site](https://miqueas.dev/blastingpy/en/).
+The DXF needs the optional extra `dxf`. With delays, Ash's rows are drilled at b = 1.4 B but the front row stands at B
+from the face (IC 8550, Fig. 2): the table gives both (`burden_m`, `front_burden_m`) and `layout` takes both. Konya's
+`konya_kr` = 0.9 is for the third and later rows or buffer blasts (FHWA Table 6.2). The facts and marks are on [the documentation site](https://miqueas.dev/blastingpy/en/).
 
 ```python
 import numpy as np

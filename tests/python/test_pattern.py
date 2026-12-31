@@ -16,8 +16,9 @@ RECT = np.array([[0.0, 0.0], [40.0, 0.0], [40.0, 20.0], [0.0, 20.0]])
 CREST = np.array([[0.0, 0.0], [40.0, 0.0]])
 ALL = dict(diameter_mm=165.0, bench_height_m=10.0, rock_density_kg_m3=2700.0, explosive_density_kg_m3=850.0,
            initiation="delayed", ucs_mpa=100.0, explosive_class="low_density")
-COLUMNS = ["burden_m", "spacing_m", "stemming_m", "subdrill_m", "method_id", "verification", "source", "note"]
-NUMBERS = COLUMNS[:4]
+COLUMNS = ["burden_m", "front_burden_m", "spacing_m", "stemming_m", "subdrill_m", "method_id", "verification", "source",
+           "note"]
+NUMBERS = COLUMNS[:5]
 
 
 def test_burden_methods_table_shape():
@@ -87,6 +88,23 @@ def test_layout_crest_distance_is_the_real_front_burden():
     side = front[np.isclose(front["x_m"], 12.0) | np.isclose(front["x_m"], 28.0)]  # al canto (15, 2): sqrt(9 + 4)
     assert len(side) == 2
     np.testing.assert_allclose(side["crest_distance_m"], math.sqrt(13.0), atol=1e-9)
+
+
+def test_ash_delayed_front_row_at_true_burden():
+    # IC 8550, Fig. 2 plan A: the front row at B from the face, the others every b = 1.4 B (165 mm, ANFO: 4.125 m)
+    t = pt.burden_methods(**ALL)
+    b, front = t.loc["ash", "burden_m"], t.loc["ash", "front_burden_m"]
+    assert front == pytest.approx(4.125, rel=1e-3) and b == pytest.approx(1.4 * front)
+    holes = pt.layout(RECT, CREST, burden_m=b, front_burden_m=front, spacing_m=b, arrangement="square")
+    ys = sorted(holes.groupby("row")["y_m"].first())
+    assert ys[:2] == pytest.approx([front, front + b])
+    np.testing.assert_allclose(holes.loc[holes["row"] == 0, "crest_distance_m"], front)
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, math.nan, "4"])
+def test_layout_rejects_bad_front_burden(bad):
+    with pytest.raises(ValueError, match="front_burden_m"):
+        pt.layout(RECT, CREST, burden_m=4.0, front_burden_m=bad)
 
 
 def test_layout_too_large_asks_for_units():

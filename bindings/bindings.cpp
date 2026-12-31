@@ -447,14 +447,16 @@ NB_MODULE(_blastingpy_core, m) {
         .def_ro("stemming_m", &pattern::BlastDesign::stemming_m)
         .def_ro("subdrill_m", &pattern::BlastDesign::subdrill_m)
         .def_ro("info", &pattern::BlastDesign::info)
-        .def_ro("note", &pattern::BlastDesign::note);
+        .def_ro("note", &pattern::BlastDesign::note)
+        .def_ro("front_burden_m", &pattern::BlastDesign::front_burden_m);
     pat.def("konya", &pattern::konya, nb::arg("diameter_mm"), nb::arg("bench_height_m"), nb::arg("rock_density_kg_m3"),
             nb::arg("explosive_density_kg_m3"), nb::arg("initiation"), nb::arg("kd") = 1.0, nb::arg("ks") = 1.0,
             nb::arg("kr") = 1.0,
             "Konya & Walter (1991), FHWA-HI-92-001: B = (2 SGe/SGr + 1.5) De Kd Ks Kr (ft, in), T = 0.7 B, J = 0.3 B, "
             "S from the stiffness ratio L/B and the initiation (eqs. 7.1-7.4).");
     pat.def("ash", &pattern::ash, nb::arg("diameter_mm"), nb::arg("explosive_class"), nb::arg("initiation"),
-            "Ash's ratios in Pugliese (1972), USBM IC 8550. Delayed: burden_m is the drilled row distance b = 1.4 B.");
+            "Ash's ratios in Pugliese (1972), USBM IC 8550. Delayed: burden_m is the drilled row distance b = 1.4 B and "
+            "front_burden_m = B.");
     pat.def("lopez_jimeno", &pattern::lopez_jimeno, nb::arg("diameter_mm"), nb::arg("ucs_mpa"),
             "Lopez Jimeno et al. (2003) table by UCS, as adapted in U. Cantabria OCW, Tema 3.1, p. 18 (secondary).");
 
@@ -482,6 +484,7 @@ NB_MODULE(_blastingpy_core, m) {
         .def_ro("crest_distance_m", &pattern::Layout::crest_distance_m);
     pat.def("layout", &pattern::layout, nb::arg("outline"), nb::arg("crest"), nb::arg("burden_m"),
             nb::arg("spacing_m"), nb::arg("arrangement"), nb::arg("front_tolerance") = 0.20,
+            nb::arg("front_burden_m") = std::numeric_limits<double>::quiet_NaN(),
             "Bench pattern inside the outline: rows parallel to the crest chord, one global grid, edge holes at the "
             "row ends. Raises if no hole fits.");
     nb::enum_<pattern::Scheme>(pat, "Scheme", "Firing scheme.")

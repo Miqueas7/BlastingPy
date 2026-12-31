@@ -37,7 +37,7 @@ _SCHEMES = {"row": _pt.Scheme.Row, "v": _pt.Scheme.V}
 _SIDES = {"left": _pt.StartSide.Left, "right": _pt.StartSide.Right}
 _STAGGERED_RATIO = 1.15  # S = 1,15·B por omisión en tresbolillo (tesis, vía López Jimeno; diseño §4.2)
 _LANGEFORS = "not implemented: the secondary sources disagree; pending Langefors & Kihlström (1978)"
-_NUMBERS = ("burden_m", "spacing_m", "stemming_m", "subdrill_m")
+_NUMBERS = ("burden_m", "front_burden_m", "spacing_m", "stemming_m", "subdrill_m")
 
 
 def _error(name: str, detail: str) -> ValueError:
@@ -76,9 +76,12 @@ def burden_methods(*, diameter_mm: float, bench_height_m: float, rock_density_kg
     ``note`` saying what is missing (no rock property is ever defaulted). ``konya_kd``, ``konya_ks`` and ``konya_kr``
     are Konya's corrections (FHWA Tables 6.2-6.4); 1 is the published uncorrected formula, and the note says so.
 
-    Columns: ``burden_m``, ``spacing_m``, ``stemming_m``, ``subdrill_m``, ``method_id``, ``verification``
-    (``"Primary"`` or ``"Secondary"``), ``source`` (with pages) and ``note``; the index is ``method``. Every row is in
-    the drilled-pattern frame: with delays, Konya and Ash give the drilled row distance as ``burden_m``.
+    Columns: ``burden_m``, ``front_burden_m``, ``spacing_m``, ``stemming_m``, ``subdrill_m``, ``method_id``,
+    ``verification`` (``"Primary"`` or ``"Secondary"``), ``source`` (with pages) and ``note``; the index is ``method``.
+    ``burden_m`` is the distance between rows of the drilled pattern and ``front_burden_m`` that from the face to the
+    first row: with delays, Ash gives b = 1.4 B and B (IC 8550, p. 15 and Fig. 2, plan A); pass both to
+    :func:`layout`. ``konya_kr`` (0.9) is for the third and subsequent rows or buffer blasts (Table 6.2): a layout
+    with one burden applies it to every row, so use it only for those rows.
     Langefors-Kihlström is listed but not implemented: the secondary sources disagree on the equation.
     """
     init = _choice("initiation", initiation, _INITIATIONS)
@@ -104,12 +107,13 @@ def _points(name: str, values) -> list:
 
 
 def layout(outline, crest, *, burden_m: float, spacing_m: float | None = None, arrangement: str = "staggered",
-           front_tolerance: float = 0.20) -> pd.DataFrame:
+           front_tolerance: float = 0.20, front_burden_m: float | None = None) -> pd.DataFrame:
     """Holes of a bench pattern inside ``outline``, one row per hole.
 
     ``outline`` (closed polygon, either orientation, closed or open) and ``crest`` (polyline of the free face) are
     (N, 2) arrays of plan-view coordinates in m (UTM or local). Rows are parallel to the line from the first to the
-    last crest point, the first one ``burden_m`` inside, the others every ``burden_m`` back. ``arrangement`` is
+    last crest point, the first one ``front_burden_m`` inside (``burden_m`` if None), the others every ``burden_m``
+    back (Ash with delays: ``front_burden_m`` = B, ``burden_m`` = b = 1.4 B, as given by :func:`burden_methods`). ``arrangement`` is
     ``"square"`` (needs ``spacing_m == burden_m``), ``"rectangular"`` or ``"staggered"`` (odd rows shifted S/2). Only
     the staggered pattern has a default spacing: 1.15 ``burden_m``.
 
@@ -121,7 +125,7 @@ def layout(outline, crest, *, burden_m: float, spacing_m: float | None = None, a
     on every hole; ``crest_distance_m`` is the distance from each front-row hole to the real crest (its real burden),
     NaN in the other rows. ``flyrock.compare`` takes ``crest_distance_m`` as the face-burst burden wherever it is
     given: face-burst range grows as the burden shrinks, so the design burden would underestimate it where the crest
-    comes closer. Warnings: the front-row holes whose distance to the real crest differs from ``burden_m``
+    comes closer. Warnings: the front-row holes whose distance to the real crest differs from ``front_burden_m``
     by more than ``front_tolerance`` (a fraction), and a rear gap larger than ``burden_m`` between the last row
     and the outline (the outline is the limit of the rock to blast, so a gap of one burden is normal; no partial row
     is added there). Raises if no hole fits, and before generating anything if the
@@ -130,11 +134,16 @@ def layout(outline, crest, *, burden_m: float, spacing_m: float | None = None, a
     arr = _choice("arrangement", arrangement, _ARRANGEMENTS)
     if not (_number(burden_m) and burden_m > 0):
         raise _error("burden_m", f"must be finite and > 0. Received: {burden_m!r}")
+    if front_burden_m is None:
+        front_burden_m = burden_m
+    elif not (_number(front_burden_m) and front_burden_m > 0):
+        raise _error("front_burden_m", f"must be finite and > 0, or None. Received: {front_burden_m!r}")
     if spacing_m is None:
         if arrangement != "staggered":
             raise _error("spacing_m", f"is required for a {arrangement} pattern (only staggered has a default)")
         spacing_m = _STAGGERED_RATIO * burden_m
-    res = _pt.layout(_points("outline", outline), _points("crest", crest), burden_m, spacing_m, arr, front_tolerance)
+    res = _pt.layout(_points("outline", outline), _points("crest", crest), burden_m, spacing_m, arr, front_tolerance,
+                     front_burden_m)
     hs = res.holes  # cada lectura de res.holes copia el vector entero
     holes = pd.DataFrame({"hole_id": [h.id for h in hs], "row": [h.row for h in hs], "x_m": [h.x for h in hs],
                           "y_m": [h.y for h in hs], "along_m": [h.along_m for h in hs], "edge": [h.edge for h in hs]})
@@ -143,7 +152,7 @@ def layout(outline, crest, *, burden_m: float, spacing_m: float | None = None, a
     holes["crest_distance_m"] = res.crest_distance_m
     if res.front_off_ids:
         warnings.warn(f"front row: holes {list(res.front_off_ids)} are more than {front_tolerance:.0%} off the design "
-                      f"burden ({burden_m:g} m) from the real crest", UserWarning, stacklevel=2)
+                      f"burden ({front_burden_m:g} m) from the real crest", UserWarning, stacklevel=2)
     if res.rear_gap_m > burden_m * (1 + 1e-9):  # el contorno es el límite del material: un hueco de B es lo normal
         warnings.warn(f"rear gap: {res.rear_gap_m:.2f} m between the last row and the back of the outline, more than "
                       "burden_m; no partial row is added there", UserWarning, stacklevel=2)
