@@ -320,8 +320,9 @@ inline Layout layout(const std::vector<Point>& outline, const std::vector<Point>
 
 /*
  * Secuencia de encendido: firing_times_ms(). Decisión de diseño (§4.3), no fórmula publicada; la V se cotejó con
- * Konya y Walter (1991), FHWA-HI-92-001, figs. 7.15 y 7.16 (p. 178 del PDF) y 7.22 (p. 181): los números de retardo
- * valen fila + |columna − columna del vértice|, con el vértice en la misma columna en todas las filas
+ * Konya y Walter (1991), FHWA-HI-92-001, figs. 7.15 y 7.16 (p. 178 del PDF; la fig. 7.22, p. 181, es un escalón y
+ * no una V): los números de retardo valen fila + |columna − columna del vértice|, con el vértice en la misma
+ * columna en todas las filas
  * (4 3 2 1 2 3 4 / 5 4 3 2 3 4 5 / 6 5 4 3 4 5 6). Aquí con retardos de fila y de taladro propios:
  * - i es el rango del taladro en su fila por along_m, contado desde el lado de inicio (Left = along_m menor).
  * - Row: t = r·row_delay + i·hole_delay. V: t = r·row_delay + |i − i_v(r)|·hole_delay.
