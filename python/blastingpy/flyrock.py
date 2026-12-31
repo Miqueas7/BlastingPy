@@ -61,8 +61,8 @@ _REG_CITATION = "DS 024-2016-EM, art. 267 a), modificado por DS 034-2023-EM (El 
 _RM_CITATION = ("Richards & Moore, Flyrock Control - By Chance or Design, 30th ISEE (p. 31); "
                 "Moore & Richards (2005), p. 14")
 _FACTORS = {"people": 4.0, "equipment": 2.0}
-_NO_MARGIN = ("the models carry no safety margin of their own: with the real burden and stemming the predicted range "
-              "can be exceeded (Moore & Richards 2005, p. 5)")
+_NO_MARGIN = ("the models carry no safety margin of their own (Richards & Moore, p. 31): ranges computed with the "
+              "design stemming were exceeded where the effective stemming was shorter (Moore & Richards 2005, p. 5)")
 _ONE_MODEL = "range_m comes from one model: see compare() for the others"
 _K_RANGE = (13.5, 37.0)  # Richards y Moore, p. 25
 # 300-2000 kg/m3: decisión de diseño (no de la fuente), holgada para ANFO y emulsiones; fuera de ahí, casi seguro g/cc
@@ -80,13 +80,13 @@ _VERTICAL = ("the source says vertical holes need an adjustment because stemming
              "(Richards & Moore, p. 30)")
 _CRITIQUES = (
     "Models without drag (ballistics, Richards & Moore) can overestimate the range by factors of 2 to 8 "
-    "(Szendrei & Tose 2022, JSAIMM 122(12), pp. 727, 731).",
+    "(Szendrei & Tose 2022, JSAIMM 122(12), p. 731).",
     "Lundborg's ranges hold only for spherical rock of the optimal size; other shapes fly shorter, and the authors "
     "consider the model an overestimate (Szendrei & Tose 2022, JSAIMM 122(12), pp. 726, 729, 731).",
     "McKenzie calibrated his velocities against Lundborg's, so the model inherits that problem; in his own validation "
     "the measured ranges averaged 4.8 times below the calculated ones (Szendrei & Tose 2022, JSAIMM 122(12), p. 727).",
-    "No model here has a safety margin: with the real burden and stemming the range can be exceeded "
-    "(Moore & Richards 2005, p. 5); apply a factor with clearance().",
+    "No model here has a safety margin (Richards & Moore, p. 31): ranges computed with the design stemming were "
+    "exceeded where the effective stemming was shorter (Moore & Richards 2005, p. 5); apply a factor with clearance().",
     "There is no universal correlation between powder factor and range, and a powder-factor correlation tends to "
     "underestimate the range (Roth 1979, USBM OFR 77-81, pp. 10-11, 29-31): this applies to Lundborg's powder-factor "
     "range (lundborg_q_m).",

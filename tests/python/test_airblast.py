@@ -317,6 +317,13 @@ def test_cslow_equation_warns_about_the_quantity():
                    for x in airblast.predict_published("USBM-RI8485/coal-parting/2Hz", 300.0, 100.0).warnings)
 
 
+def test_cslow_highwall_range_ends_near_345():
+    # Fig. B-1 (RI 8485, p. 78): the solid C-slow line ends near SD 345 ft/lb^(1/3), about 137 m/kg^(1/3)
+    eq = "USBM-RI8485/coal-highwall/c-slow"
+    assert not any("extrapolation" in x for x in airblast.predict_published(eq, 120.0, 1.0).warnings)
+    assert any("extrapolation" in x for x in airblast.predict_published(eq, 160.0, 1.0).warnings)
+
+
 def test_make_site_law_airblast():
     law = airblast.make_site_law(20000.0, 1.2, sigma=0.05)
     assert law.info.method_id == "AIR-CBRT-USER" and law.info.verification == core.Verification.UserDefined
