@@ -352,7 +352,7 @@ def _need_frame(holes: pd.DataFrame, *cols: str) -> None:
 
 
 def _times(zone: str, raw) -> list:
-    vals = [raw] if np.isscalar(raw) else list(raw)
+    vals = [raw.item() if isinstance(raw, np.ndarray) else raw] if np.ndim(raw) == 0 else list(raw)  # 0-d array: one time
     if not vals or not all(_number(v) and v >= 0 for v in vals):
         raise _error("delays_s", f"['{zone}'] must be a time or a non-empty list of times, finite and >= 0 s. "
                                  f"Received: {raw!r}")

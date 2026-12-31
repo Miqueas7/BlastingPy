@@ -365,6 +365,13 @@ def test_sequence_missing_zone_raises(face):
         heading.sequence(face, delays_s={**DELAYS, "stoping": [0.1, -0.2]})
 
 
+def test_sequence_takes_a_0d_array_as_one_time(face):
+    one = heading.sequence(face, delays_s={**DELAYS, "lifter": np.array(4.5)})
+    assert (one.loc[one["zone"] == "lifter", "delay_s"] == 4.5).all()
+    with pytest.raises(ValueError, match="delays_s"):
+        heading.sequence(face, delays_s={**DELAYS, "lifter": np.array(-1.0)})
+
+
 def test_sequence_out_of_order_warns(face):
     with pytest.warns(UserWarning, match=r"lifter.*cut|cut.*lifter") as rec:
         h = heading.sequence(face, delays_s={**DELAYS, "lifter": [0.0], "cut": [0.1, 0.12, 0.14, 0.16]})
