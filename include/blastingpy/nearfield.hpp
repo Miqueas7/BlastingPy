@@ -37,8 +37,10 @@
  *   desacoplan con Ω_A·r/a ≳ 5; L/a ≲ 2. La suma de P y SV donde se solapan en el tiempo es cuestionable (p. E37).
  *
  * Columna de Heelan (FUENTES_SPRINT5.md, «Heelan escalado y superposición no lineal»; Blair 2008):
- * - La columna se parte en M elementos iguales (M impar, típicamente 41; resultados independientes de M si M ≳ 21,
- *   p. 237) [V1]. Cada elemento es el de Heelan estándar con su presión multiplicada por E_m·w_e^(−A) (p. 237) [V1].
+ * - La columna se parte en M elementos iguales (M impar, típicamente 41) [V1]. Cada elemento es el de Heelan estándar
+ *   con su presión multiplicada por E_m·w_e^(−A) (p. 237) [V1]. Ese elemento ya es proporcional a su longitud w_e, así
+ *   que la columna suma w_e·M^A = W·M^(A−1): con A < 1 el pico depende de M (validación del 30-12-2026). Blair dice
+ *   que no depende de M si M ≳ 21 (p. 237), pero eso vale para el Heelan escalado (ec. 3), no para este elemento.
  *   NO es el «Heelan escalado» de Blair y Minchinton (2006): sus ecuaciones y γ_n son [NV] y no entran.
  * - column_weights: E_m = (m·w_e)^A − ((m − 1)·w_e)^A (ec. 1, cebado en el fondo), suma (M·w_e)^A (ec. 2); cebado en
  *   el elemento M1 (ec. 22, p. 245, Fig. 15): el cebo pesa 1, los pares simétricos j = 2…M1 pesan
