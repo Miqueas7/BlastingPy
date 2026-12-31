@@ -1,6 +1,7 @@
 """heading: presiones, radio de daño y espaciamiento del contorno (Hustrulid y Johnson, 2008)."""
 
 import math
+import re
 import warnings
 
 import pandas as pd
@@ -543,3 +544,148 @@ def test_charge_warns_when_crushing_cannot_be_checked(face):
 def test_public_functions_reject_bools_and_strings(call, name):
     with pytest.raises(ValueError, match=rf"Domain error \[BlastingPy\]: parameter '{name}'"):
         call()
+
+
+# --- mensajes de error: cada rechazo nombra su parámetro --------------------------------------------------------------
+
+
+def _domain(name):
+    return "^" + re.escape(f"Domain error [BlastingPy]: parameter '{name}'")
+
+
+def _contour(**kw):
+    args = dict(hole_diameter_mm=54, tensile_strength_mpa=10, wall_pressure_mpa=100, ucs_mpa=200)
+    return heading.contour_spacing(**{**args, **kw})
+
+
+@pytest.mark.parametrize("kw, name", [
+    (dict(hole_diameter_mm=True), "hole_diameter_mm"),
+    (dict(hole_diameter_mm=0), "hole_diameter_mm"),
+    (dict(charge_diameter_mm=True), "charge_diameter_mm"),
+    (dict(charge_diameter_mm=55), "charge_diameter_mm"),
+    (dict(density_kg_m3="820"), "density_kg_m3"),
+    (dict(explosion_pressure_mpa=0), "explosion_pressure_mpa"),
+    (dict(explosion_pressure_mpa="1560"), "explosion_pressure_mpa"),
+    (dict(explosion_pressure_mpa=None, vod_km_s=True), "vod_km_s"),
+    (dict(explosion_pressure_mpa=None, vod_km_s=0), "vod_km_s"),
+])
+def test_wall_pressure_error_names_the_parameter(kw, name):
+    with pytest.raises(ValueError, match=_domain(name)):
+        _wall(**kw)
+
+
+@pytest.mark.parametrize("vod", [None, 3.9])
+def test_wall_pressure_rejects_an_explosive_density_in_g_per_cc(vod):
+    kw = {} if vod is None else dict(explosion_pressure_mpa=None, vod_km_s=vod)
+    # el núcleo la llama explosive_density_kg_m3 y el argumento de Python es density_kg_m3
+    with pytest.raises(ValueError, match=r"parameter '(explosive_)?density_kg_m3' must be within \[300, 2500\]"):
+        _wall(density_kg_m3=2.65, **kw)
+
+
+@pytest.mark.parametrize("kw, name", [
+    (dict(hole_diameter_mm="54"), "hole_diameter_mm"),
+    (dict(hole_diameter_mm=0), "hole_diameter_mm"),
+    (dict(tensile_strength_mpa=0), "tensile_strength_mpa"),
+    (dict(tensile_strength_mpa=-10), "tensile_strength_mpa"),
+    (dict(wall_pressure_mpa=True), "wall_pressure_mpa"),
+    (dict(wall_pressure_mpa=-1), "wall_pressure_mpa"),
+    (dict(ucs_mpa="200"), "ucs_mpa"),
+    (dict(ucs_mpa=True), "ucs_mpa"),
+    (dict(wall_pressure_mpa=None, ucs_mpa=0), "ucs_mpa"),
+])
+def test_contour_spacing_error_names_the_parameter(kw, name):
+    with pytest.raises(ValueError, match=_domain(name)):
+        _contour(**kw)
+
+
+def test_damage_radius_ash_ratio_is_k_b():
+    t = heading.damage_radius_methods(hole_diameter_mm=38, rock_density_kg_m3=2650, k_b=27.5)
+    assert t.loc["ash", "rd_over_rh"] == 27.5
+
+
+_SQUARE = [(0, 0), (4, 0), (4, 4), (0, 4)]
+
+
+@pytest.mark.parametrize("call, name", [
+    (lambda f: heading.damage_radius_methods(hole_diameter_mm=38, rock_density_kg_m3=2650, k_b=0), "k_b"),
+    (lambda f: heading.section(4.5, 4.0, shape="round"), "shape"),
+    (lambda f: heading.section(4.5, 4.0, crown_radius_m=3.0), "crown_radius_m"),
+    (lambda f: heading.layout("square", **PAPER), "outline"),
+    (lambda f: heading.layout([(0, 0, 0), (1, 0, 0), (1, 1, 0)], **PAPER), "outline"),
+    (lambda f: heading.layout([(0, 0), (4, 0), (4, np.inf)], **PAPER), "outline"),
+    (lambda f: heading.layout(_SQUARE, **{**PAPER, "buffer_rd_m": "0.5"}), "buffer_rd_m"),
+    (lambda f: heading.layout(_SQUARE, contour_spacing_m=float("nan"), **PAPER), "contour_spacing_m"),
+    (lambda f: heading.layout(_SQUARE, fill_cap=1.5, **PAPER), "fill_cap"),
+    (lambda f: heading.layout(_SQUARE, fill_cap=True, **PAPER), "fill_cap"),
+    (lambda f: heading.layout(_SQUARE, fill_cap=-1, **PAPER), "fill_cap"),
+    (lambda f: heading.layout(_SQUARE, cut=[1, 2], **PAPER), "cut"),
+    (lambda f: heading.layout(_SQUARE, cut={**CUT, "center": (0, 1, 2)}, **PAPER), "cut"),
+    (lambda f: heading.coverage(f[["x_m", "y_m"]], _SQUARE), "holes"),
+    (lambda f: heading.coverage(f, resolution_m=0), "resolution_m"),
+    (lambda f: heading.sequence(f.drop(columns="square"), delays_s=DELAYS), "holes"),
+    (lambda f: heading.sequence(f, delays_s=[0.1]), "delays_s"),
+    (lambda f: heading.sequence(f, delays_s={**DELAYS, "relief": [0.0]}), "delays_s"),
+    (lambda f: heading.sequence(f, delays_s={**DELAYS, "buffer": []}), "delays_s"),
+    (lambda f: _charge(f.drop(columns="diameter_mm")), "holes"),
+    (lambda f: _charge(f, hole_length_m=0), "hole_length_m"),
+    (lambda f: _charge(f, charges=[]), "charges"),
+    (lambda f: _charge(f, charges={**CHARGES, "cut": 2.0}), "charges"),
+    (lambda f: _charge(f, charges={**CHARGES, "cut": {**CHARGES["cut"], "vod": 4.0}}), "charges"),
+    (lambda f: _charge(f, charges={**CHARGES, "cut": {"charge_length_m": 2.0}}), "charges"),
+    (lambda f: _charge(f, charges={**CHARGES, "cut": {**CHARGES["cut"], "charge_length_m": "2"}}),
+     "charges['cut']['charge_length_m']"),
+    (lambda f: _charge(f, charges={**CHARGES, "cut": {**CHARGES["cut"], "charge_length_m": 0}}), "charge_length_m"),
+    (lambda f: _charge(f, charges={**CHARGES, "cut": {**CHARGES["cut"], "charge_diameter_mm": 0}}),
+     "charge_diameter_mm"),
+])
+def test_face_errors_name_the_parameter(face, call, name):
+    with pytest.raises(ValueError, match=_domain(name)):
+        call(face)
+
+
+def _charge(holes, **kw):
+    return heading.charge(holes, **{"hole_length_m": 2.4, "advance_m": 2.2, "charges": CHARGES, **kw})
+
+
+# --- contorno dado de otra forma, avisos y orden de los ids -----------------------------------------------------------
+
+
+def test_layout_takes_a_closed_clockwise_outline(face):
+    out = heading.section(4.5, 4.0, crown_radius_m=2.25)
+    turned = np.vstack([out[::-1], out[::-1][:1]])
+    h = heading.layout(turned, cut=CUT, **PAPER)
+    pd.testing.assert_frame_equal(h, face, check_exact=False, atol=1e-9, rtol=0)
+    assert h.attrs["coverage"] == pytest.approx(face.attrs["coverage"], abs=1e-12)
+    assert heading.coverage(h, turned)["fraction"] == pytest.approx(h.attrs["coverage"], abs=1e-12)
+
+
+def test_layout_warns_the_contour_holes_beyond_the_spacing():
+    out = heading.section(4.5, 4.0, crown_radius_m=2.25)
+    with pytest.warns(UserWarning, match="farther from a neighbour") as rec:
+        h = heading.layout(out, cut=CUT, contour_spacing_m=0.1, **PAPER)
+    ids = h.loc[h["zone"] == "contour", "hole_id"].tolist()
+    msg = f"contour holes {ids} are farther from a neighbour than contour_spacing_m = 0.1 m"
+    assert [str(w.message) for w in rec] == [msg] and h.attrs["warnings"] == (msg,)
+
+
+@pytest.mark.parametrize("stoping", ["grid", "rows"])
+def test_layout_numbers_each_zone_in_order(stoping):
+    out = heading.section(4.5, 4.0, crown_radius_m=2.25)
+    h = heading.layout(out, cut=CUT, stoping=stoping, **PAPER)
+    p, q = out, np.roll(out, -1, axis=0)  # centroide de área por la fórmula del cordón
+    cr = p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1]
+    centroid = ((p + q) * cr[:, None]).sum(axis=0) / (3 * cr.sum())
+    assert [z for z in heading.ZONES if z in set(h["zone"])] == list(dict.fromkeys(h["zone"]))
+
+    def angles(zone, center):
+        z = h[h["zone"] == zone]
+        return np.arctan2(z["y_m"] - center[1], z["x_m"] - center[0]).to_numpy() % (2 * np.pi)
+
+    for zone in ("stoping", "buffer", "contour"):
+        assert (np.diff(angles(zone, centroid)) >= -1e-9).all(), zone
+    assert h.loc[h["zone"] == "lifter", "x_m"].is_monotonic_increasing
+    cut = h[h["zone"] == "cut"]
+    assert cut["square"].tolist() == sorted(cut["square"])
+    a = angles("cut", CUT["center"])
+    for i in range(4):
+        assert (np.diff(a[cut["square"].to_numpy() == i]) > 0).all(), i
