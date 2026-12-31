@@ -285,6 +285,17 @@ def _curve(**segment):
             "criteria": [{"id": "c", "kind": "frequency_curve", "segments": segments}]}
 
 
+@pytest.mark.parametrize("build, quantity, unit", [
+    (_flat, "velocity", "in"), (_flat, "velocity", "ft"), (_flat, "velocity", "kPa"),
+    (_table, "distance", "kg"), (_table, "charge", "m"), (_curve, "velocity", "mm")])
+def test_profile_unit_must_be_of_its_quantity(build, quantity, unit):
+    # 'in' as a velocity converted 1 into 25.4 mm/s without a word
+    profile = build(1.0) if build is _flat else build()
+    profile["units"][quantity] = unit
+    with pytest.raises(ValueError, match=f"'{quantity}'"):
+        load_profile(profile)
+
+
 BAD_NUMBERS = [NAN, float("inf"), -float("inf"), 0.0, -5.0, "12", None, True, [1.0]]
 FIELDS = [("limit", lambda v: _flat(v)), ("limit", lambda v: _table(limit=v)),
           ("scaled_distance", lambda v: _table(scaled_distance=v)), ("d_max", lambda v: _table(d_max=v)),

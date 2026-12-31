@@ -20,7 +20,7 @@
     {
       "id": "distance-table",
       "kind": "distance_table",
-      "structure": {"en": "Structures near the blast", "es": "Estructuras cercanas a la voladura"},
+      "structure": {"en": "Dwellings, public buildings, schools, churches, community or institutional buildings outside the permit area (not pipelines, tunnels, dams, towers or underground mines: (d)(1) asks for a separate approved limit)", "es": "Viviendas, edificios públicos, escuelas, iglesias y edificios comunales o institucionales fuera del área de permiso (no tuberías, túneles, presas, torres ni minas subterráneas: (d)(1) pide un límite aparte aprobado)"},
       "verification": "V1",
       "reference": "30 CFR 816.67(d)(2)(i) table and (d)(3)(i); annual edition 1-Jul-2023, pp. 308-309",
       "note": {

@@ -12,8 +12,8 @@
     "edition": "1993",
     "url": "",
     "note": {
-      "en": "Caveat: Malam wrote the article just before the standard was published and describes the final draft; the values were not checked against the printed standard.",
-      "es": "Reserva: Malam escribió el artículo justo antes de que se publicara la norma y describe el borrador final; los valores no se cotejaron con la norma impresa."
+      "en": "Caveat: Malam wrote the article just before the standard was published and describes the final draft; the values were not checked against the printed standard. They are guide values for transient vibration, such as blasting; for continuous vibration the limit may need to be lower (Malam, p. 141).",
+      "es": "Reserva: Malam escribió el artículo justo antes de que se publicara la norma y describe el borrador final; los valores no se cotejaron con la norma impresa. Son valores guía para vibración transitoria, como la de voladura; para vibración continua el límite puede tener que ser menor (Malam, p. 141)."
     }
   },
   "quantity": "component_max",
